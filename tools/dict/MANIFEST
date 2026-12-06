@@ -1,0 +1,12 @@
+# What tools/dict/fetch.sh takes from ICU's release 78.3, and what each file must hash to.
+#
+# archive  <name>  <sha512>           the release asset the word lists are in (ICU's own, not an upstream project's)
+# file     <path in archive>  <sha256>  <name on disk>
+# asset    <name>  <sha256>           a separate release asset (the licence text), fetched on its own
+#
+archive	icu4c-78.3-data.zip	d584523acb319be1e05489469cda580fb2929f0950c176a59244ef6565faf44f3506fd25d145dce6d8b57be3ff432af033e9ea6d324d2d3538944c5313edf327
+file	data/brkitr/dictionaries/thaidict.txt	6bb072603fa45155c255260d67a7f3520180dd48177406a9d805939a51a4db96	thaidict.txt
+file	data/brkitr/dictionaries/laodict.txt	4a8d8a62365819c9f873d80c87056c4bb878c4a93bc30933e02a1718dddd0e07	laodict.txt
+file	data/brkitr/dictionaries/khmerdict.txt	66f8fb2549edf4837a60fcdbc0fb35d7145f6f43157202d1ea4e3b24791cfb61	khmerdict.txt
+file	data/brkitr/dictionaries/burmesedict.txt	9b88fc1d0f9f6aba05f49e3064b5850045683c0c91f95559d51cbb8c068fdf88	burmesedict.txt
+asset	LICENSE	e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af

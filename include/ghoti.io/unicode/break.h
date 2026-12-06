@@ -40,12 +40,15 @@
  * scripts. So the rules take an optional GUNI_BreakProvider, which is handed
  * each maximal run of `SA` characters and answers for the positions inside
  * it. Without one the behaviour is the Standard's default, and this paragraph
- * is the promise that it is documented rather than discovered.
+ * is the promise that it is documented rather than discovered. The library
+ * carries a provider of its own for Thai, Lao, Khmer and Burmese
+ * (guni_sa_dictionary_provider()); asking for it is how those four wrap.
  */
 
 #ifndef GHOTI_IO_GUNI_BREAK_H
 #define GHOTI_IO_GUNI_BREAK_H
 
+#include <ghoti.io/unicode/allocator.h>
 #include <ghoti.io/unicode/char.h>
 #include <ghoti.io/unicode/core.h>
 #include <ghoti.io/unicode/enums.h>
@@ -214,10 +217,9 @@ GUNI_API bool guni_break_text_at(const GUNI_BreakText * text, size_t offset,
  * dictionary breaker does - caches that on its own `ctx`, keyed by the run's
  * bounds; the run's bounds are passed for exactly that reason.
  *
- * ICU's `brkitr` dictionaries, `libthai`, or an application's own word list
- * all fit behind this. The library ships nothing behind it and never will:
- * the dictionary is megabytes of somebody's licensed data and the decision to
- * carry it is the application's (design.md section 9).
+ * An application's own word list, or `libthai`, fits behind this. So does the
+ * library's own: guni_sa_dictionary_provider() is a provider that segments
+ * Thai, Lao, Khmer and Burmese from word lists the library carries.
  */
 typedef struct GUNI_BreakProvider {
   void * ctx; ///< Passed to the callback untouched.
@@ -236,6 +238,45 @@ typedef struct GUNI_BreakProvider {
   bool (*sa_break_at)(void * ctx, const GUNI_BreakText * text, size_t start,
       size_t end, size_t position);
 } GUNI_BreakProvider;
+
+/**
+ * @brief Word-list segmentation of Thai, Lao, Khmer and Burmese.
+ *
+ * Opaque. It holds the answer for the run it was last asked about, so asking
+ * about every position of one run costs one segmentation, not one a position.
+ * It is therefore **not** safe to share between threads; one per thread (or
+ * per paragraph being laid out) is the use, and the word lists themselves are
+ * constant data that every one of them reads.
+ */
+typedef struct GUNI_SaDictionary GUNI_SaDictionary;
+
+/**
+ * @brief Makes a segmenter.
+ *
+ * @param allocator For the segmenter and its working memory. NULL is
+ *        guni_allocator_default().
+ * @return The segmenter, or NULL when memory ran out.
+ */
+GUNI_API GUNI_SaDictionary * guni_sa_dictionary_create(
+    const GUNI_Allocator * allocator);
+
+/// @brief Frees a segmenter. NULL is accepted and does nothing.
+GUNI_API void guni_sa_dictionary_free(GUNI_SaDictionary * dictionary);
+
+/**
+ * @brief The provider that answers from @p dictionary.
+ *
+ * Put the result's address in GUNI_BreakOptions::provider; it must outlive
+ * every call that uses it, and so must @p dictionary. A run in any other
+ * script of class `SA` has no word list and gets no interior break. When
+ * memory runs out mid-run the answer is "no break", which is the same as
+ * having no provider, so the text still lays out.
+ *
+ * Where the answers differ from ICU's, which uses the same word lists, is
+ * written down in documentation/development.md.
+ */
+GUNI_API GUNI_BreakProvider guni_sa_dictionary_provider(
+    GUNI_SaDictionary * dictionary);
 
 /**
  * @brief What to ask, and how.

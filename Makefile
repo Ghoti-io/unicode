@@ -900,6 +900,43 @@ check-ucd-tables: ucd-present
 	fi
 	@printf "\033[0;32mEvery committed table is what the generator emits.\033[0m\n"
 
+# The South-East Asian word lists. Same discipline as the UCD: the lists are
+# fetched by hash, not committed; the tries generated from them are.
+DICT_VERSION := 78.3
+DICT_DIR := third_party/dict/$(DICT_VERSION)
+
+dict-present:
+	@if [ ! -f $(DICT_DIR)/thaidict.txt ]; then \
+		printf "\033[0;31m\n### The word lists are not here ###\033[0m\n" >&2; \
+		printf "\n%s is missing. Run:\n\n    tools/dict/fetch.sh\n\n" "$(DICT_DIR)" >&2; \
+		exit 1; \
+	fi
+
+gen-dict-tables: ## Regenerate the committed word-list tries from the fetched lists
+gen-dict-tables: dict-present
+	@python3 tools/dict/gen_dict.py
+	@printf "\033[0;32mWord-list tries regenerated. Read the diff.\033[0m\n"
+
+check-dict-tables: ## Fail if a committed word-list trie differs from what the generator emits
+check-dict-tables: dict-present
+	@mkdir -p $(BUILD_DIR)/dict-check
+	@python3 tools/dict/gen_dict.py --out $(BUILD_DIR)/dict-check
+	@stale=""; \
+	for f in $$(cd $(BUILD_DIR)/dict-check && find . -type f | sort); do \
+		if ! cmp -s "$(BUILD_DIR)/dict-check/$$f" "src/break/dict/$${f#./}"; then \
+			stale="$$stale $$f"; \
+		fi; \
+	done; \
+	if [ -n "$$stale" ]; then \
+		printf "\033[0;31m\n### A committed word-list trie is not what the generator emits ###\033[0m\n" >&2; \
+		for f in $$stale; do printf "  %s\n" "$$f" >&2; done; \
+		printf "\nRun \"make gen-dict-tables\" and read the diff.\n" >&2; \
+		exit 1; \
+	fi
+	@printf "\033[0;32mEvery committed word-list trie is what the generator emits.\033[0m\n"
+
+.PHONY: dict-present gen-dict-tables check-dict-tables
+
 install-conformance: ## Copy the UCD conformance files into tests/data (they are committed)
 install-conformance: ucd-present
 	@mkdir -p $(CONFORMANCE_DIR)
@@ -1072,12 +1109,22 @@ ORACLE_CLEAN_MATCH ?= $(ORACLE_IMAGE_PREFIX)
 oracle-clean:
 	@found=$$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null 		| grep -F '$(ORACLE_CLEAN_MATCH)' 		| grep -E '^(localhost/)?$(ORACLE_IMAGE_PREFIX)' || true); 	if [ -z "$$found" ]; then 		printf "No %s* images are present.\n" "$(ORACLE_IMAGE_PREFIX)"; 	else 		for image in $$found; do 			printf "  removing %s\n" "$$image"; 			docker rmi "$$image" >/dev/null || exit 1; 		done; 	fi; 	printf "\nThe stock images are left, deliberately: they are pinned by\n"; 	printf "digest in tools/oracle/containers/IMAGES, that digest is the whole\n"; 	printf "guarantee, and another project on this machine may be pinned to the\n"; 	printf "same bytes. \"docker images | grep '^localhost/ghoti-'\" is what the\n"; 	printf "libraries built; the IMAGES files are what they pulled.\n"; 	printf "\nRebuild with \"make oracle-images\".\n"
 
+# Word-list segmentation against ICU, over the same lists. The floor is the
+# exact-agreement share below which something has gone wrong rather than
+# something being ambiguous; the measured figures are in development.md.
+SA_CASES ?= 3000
+SA_FLOOR ?= 0.98
+check-oracle-icu-sa: ## Compare Thai, Lao, Khmer and Burmese word breaking against ICU
+check-oracle-icu-sa: dict-present $(TEST_EXECUTABLES)
+	$(call run-oracle,icu,tools/oracle/sa_break_diff.py \
+		--cases $(SA_CASES) --floor $(SA_FLOOR))
+
 check-oracles: ## Run every differential
 check-oracles: check-oracle-unicodedata check-oracle-unicodedata-strict \
-	check-oracle-icu
+	check-oracle-icu check-oracle-icu-sa
 
 .PHONY: check-oracle-unicodedata check-oracle-unicodedata-strict
-.PHONY: check-oracle-icu check-oracle-icu-exhaustive
+.PHONY: check-oracle-icu check-oracle-icu-exhaustive check-oracle-icu-sa
 .PHONY: check-oracles oracle-images oracle-clean
 
 ####################################################################
@@ -1106,7 +1153,8 @@ TIER0_FILES := include/ghoti.io/unicode/core.h include/ghoti.io/unicode/utf.h \
 	src/norm/tables/*.c src/case/tables/*.c src/script/tables/*.c \
 	src/bidi/tables/*.c \
 	src/set/*.c src/set/*.h src/script/*.c src/script/*.h src/case/*.c src/case/*.h \
-	src/norm/*.c src/norm/*.h src/break/*.c src/break/*.h src/bidi/*.c src/bidi/*.h \
+	src/norm/*.c src/norm/*.h src/break/*.c src/break/*.h src/break/dict/*.c \
+	src/break/dict/*.h src/bidi/*.c src/bidi/*.h \
 	src/unicode.c
 TIER0_FORBIDDEN := unicode/name\.h
 LAYERING_EXEMPT :=

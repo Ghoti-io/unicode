@@ -963,6 +963,20 @@ int dump_from_stdin() {
       {"japanese", GUNI_WRITING_SYSTEM_JAPANESE},
   };
 
+  /* GUNI_BREAK_DICT=1 answers every line request with the word-list provider,
+   * so that tools/oracle/sa_break_diff.py can ask this library what it asks
+   * ICU: where Thai, Lao, Khmer and Burmese text may be broken. */
+  GUNI_SaDictionary * dictionary = nullptr;
+  GUNI_BreakProvider dictionary_provider;
+  const char * with_dictionary = std::getenv("GUNI_BREAK_DICT");
+  if (with_dictionary != nullptr && with_dictionary[0] == '1') {
+    dictionary = guni_sa_dictionary_create(nullptr);
+    if (dictionary == nullptr) {
+      return 2;
+    }
+    dictionary_provider = guni_sa_dictionary_provider(dictionary);
+  }
+
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) {
@@ -1030,6 +1044,9 @@ int dump_from_stdin() {
 
     GUNI_BreakOptions options = options_for(kind, tailoring);
     options.writing_system = writing_system;
+    if (dictionary != nullptr) {
+      options.provider = &dictionary_provider;
+    }
     size_t needed = 0;
     GUNI_Result result = guni_break_all(&options, text.data(), text.size(),
         nullptr, 0, &needed);
@@ -1062,6 +1079,7 @@ int dump_from_stdin() {
     (void)0;
   }
   std::fflush(stdout);
+  guni_sa_dictionary_free(dictionary);
   return 0;
 }
 

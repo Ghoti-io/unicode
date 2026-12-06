@@ -11,6 +11,7 @@ src/char/tables/            GENERATED: the record, the trie, the runs, the block
 src/set/                    Properties as sets, and the property-name lookup
 src/norm/                   UAX #15: the four forms, quick check, stream-safe
 src/break/                  UAX #29 and UAX #14, with LB1 exposed
+src/break/dict/             GENERATED: the Thai, Lao, Khmer and Burmese word-list tries, and sadict.c's matcher over them
 src/bidi/                   UAX #9: levels, reordering, mirroring
 src/case/                   Case mapping, the conditions, the fold orbits
 src/script/                 UTS #39 script runs, and the shaper's itemiser
@@ -259,6 +260,64 @@ shape of the risk: an oracle that is wrong looks exactly like an implementation
 that is wrong. That is also why the driver's frame carries a property name and
 an exact line count - a parent that loses sync with its oracle would otherwise
 score the engine's own banner as an answer.
+
+## Word-list breaking of the `SA` scripts, against ICU
+
+`src/break/sadict.c` is this library's own matcher over word lists that are ICU
+78.3's; ICU is a black box to compare answers with, and nobody read its
+break-engine source to write this. Everything about where the lists come from
+is in `tools/dict/` (`fetch.sh` pins the archive by SHA-512 and each list by
+SHA-256; `gen_dict.py` writes the tries; `make gen-dict-tables` and `make
+check-dict-tables` run it) and in `THIRD_PARTY_NOTICES.md`.
+
+`make check-oracle-icu-sa` is the differential (`tools/oracle/sa_break_diff.py`).
+Its corpus is **concatenations of dictionary words**, two to twelve at random
+from one list, because a word list contains no sentences and none was fetched.
+Three answers are compared for each case: this library's, ICU's, and the cut
+the case was built from - not the truth, since the same letters often cut more
+than one way, but an independent reading of what was meant. The gate fails when
+the exact-agreement share of any script is below 98%.
+
+Measured, 20,000 cases a script, seed 99, against ICU 78.3:
+
+| Script | Cases both cut identically | Where they differ: ours matches the construction | ICU matches it | neither |
+| --- | ---: | ---: | ---: | ---: |
+| Thai | 99.53% | 55 | 39 | 0 |
+| Lao | 99.88% | 18 | 0 | 6 |
+| Khmer | 99.77% | 26 | 2 | 18 |
+| Burmese | 99.73% | 32 | 4 | 18 |
+
+**What this does not say.** Concatenated words are not text. They have no
+grammar and no frequency, so the figure measures two matchers over one list,
+not how well either segments Thai prose; and a list that was never asked about
+a word it lacks cannot be shown to handle one. The unknown-text path is gated
+by unit tests (`tests/unit/test_sadict.cpp`), not by this comparison.
+
+### How the two differ, and why
+
+The two matchers choose differently only where the letters cut more than one
+way, and the choices are principled rather than defects on either side:
+
+1. **This library minimises over the whole run.** It takes the cut with the
+   fewest unknown clusters and then the fewest words, then the longer first
+   word. ICU's mechanism was not read, so what is stated is what was observed:
+   where a longer word and a shorter pair cover the same letters, this library
+   keeps the longer and ICU sometimes splits it. In most differing cases
+   ICU reports more boundaries (Thai: this library reports fewer in 55 of the
+   94 and more in the other 39).
+2. **Unknown letters.** Where a run contains letters the list does not have,
+   this library keeps each unknown cluster whole and prefers the cut with fewer
+   of them. In the cases that differ, ICU lands on a different boundary near the
+   unknown letter; the share is small and is mostly Khmer and Burmese. The
+   "neither" column is these: both libraries cut where the construction did not.
+3. **Khmer and Burmese joiners.** This library never cuts before a combining
+   mark or a joiner (U+200C, U+200D), or after a coeng or a virama. Some of
+   the Khmer differences are a joiner inside a cluster, where the two place the
+   boundary differently.
+4. **Scripts without a list.** Another script of class `SA` gets no interior
+   break here. ICU's behaviour for them was not compared.
+5. **A change of script inside a run is a break** here; the corpus does not
+   exercise it against ICU, and it is covered by a unit test.
 
 ## Fuzzing
 
