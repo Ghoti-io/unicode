@@ -38,6 +38,7 @@
 #include <ghoti.io/unicode/norm.h>
 #include <string.h>
 #include "../char/tables/tables.h"
+#include "norm_internal.h"
 
 /* Standard section 3.12's Hangul constants. Spelled once, here, because the
  * arithmetic appears in four functions and a transcription error in one of
@@ -100,7 +101,7 @@ static size_t decomposition_row(uint32_t cp) {
  * record: the 1,108,198 codepoints that do not decompose cost one trie lookup
  * and no search at all.
  */
-static size_t decompose_into(uint32_t cp, bool compatibility,
+size_t guni_norm_decompose_into(uint32_t cp, bool compatibility,
     uint32_t * buffer) {
   const GuniPropRecord * record = guni_record(cp);
   if (record->dt == GUNI_DT_NONE) {
@@ -156,7 +157,7 @@ GUNI_Result guni_decompose(uint32_t cp, bool compatibility, uint32_t * out,
     return GUNI_ERR_INVALID;
   }
   uint32_t buffer[GUNI_NORM_MAX_EXPANSION_NFKD];
-  size_t length = decompose_into(cp, compatibility, buffer);
+  size_t length = guni_norm_decompose_into(cp, compatibility, buffer);
   *out_len = length;
   if (length > cap) {
     return GUNI_ERR_LIMIT;
@@ -274,10 +275,7 @@ GUNI_QuickCheck guni_quick_check_utf8(GUNI_NormForm form, const char * text,
   return answer;
 }
 
-void guni_canonical_order(uint32_t * text, size_t len) {
-  if (text == NULL) {
-    return;
-  }
+void guni_norm_insertion_order(uint32_t * text, size_t len) {
   /* An insertion sort, which is what the Standard describes: the runs are
    * short - two marks is a long one - and it is stable, so two marks of the
    * same class keep the order the text had. A faster sort that was not stable
@@ -285,20 +283,118 @@ void guni_canonical_order(uint32_t * text, size_t len) {
   for (size_t index = 1; index < len; ++index) {
     uint32_t cp = text[index];
     uint8_t combining = guni_combining_class(cp);
-    if (combining == 0) {
-      continue; /* a starter ends the run; nothing moves across it */
-    }
     size_t position = index;
-    while (position > 0) {
-      uint8_t previous = guni_combining_class(text[position - 1]);
-      if (previous == 0 || previous <= combining) {
-        break;
-      }
+    while (position > 0
+        && guni_combining_class(text[position - 1]) > combining) {
       text[position] = text[position - 1];
       --position;
     }
     text[position] = cp;
   }
+}
+
+static void reverse(uint32_t * text, size_t len) {
+  for (size_t low = 0; low + 1 < len; ++low, --len) {
+    uint32_t swap = text[low];
+    text[low] = text[len - 1];
+    text[len - 1] = swap;
+  }
+}
+
+/**
+ * Stable partition of @p text, in place, by one bit of the combining class:
+ * those with the bit clear first. Returns how many those are. The recursion
+ * is as deep as the logarithm of @p len.
+ */
+static size_t partition_by_bit(uint32_t * text, size_t len, unsigned bit) {
+  if (len == 1) {
+    return ((guni_combining_class(text[0]) >> bit) & 1u) ? 0 : 1;
+  }
+  size_t half = len / 2;
+  size_t left = partition_by_bit(text, half, bit);
+  size_t right = partition_by_bit(text + half, len - half, bit);
+  /* Rotate the left half's ones past the right half's zeros. */
+  uint32_t * middle = text + left;
+  size_t ones = half - left;
+  reverse(middle, ones);
+  reverse(middle + ones, right);
+  reverse(middle, ones + right);
+  return left + right;
+}
+
+/** Order one run of non-starters. */
+static void order_run(uint32_t * text, size_t len) {
+  if (len <= GUNI_NORM_SHORT_RUN) {
+    guni_norm_insertion_order(text, len);
+    return;
+  }
+  uint8_t previous = 0;
+  size_t index = 0;
+  while (index < len) {
+    uint8_t combining = guni_combining_class(text[index]);
+    if (combining < previous) {
+      break;
+    }
+    previous = combining;
+    ++index;
+  }
+  if (index == len) {
+    return;
+  }
+  /* A radix sort that needs no memory: eight stable partitions, one per bit
+   * of the class, least significant first. */
+  for (unsigned bit = 0; bit < 8; ++bit) {
+    partition_by_bit(text, len, bit);
+  }
+}
+
+void guni_canonical_order(uint32_t * text, size_t len) {
+  if (text == NULL) {
+    return;
+  }
+  size_t index = 0;
+  while (index < len) {
+    if (guni_combining_class(text[index]) == 0) {
+      ++index; /* a starter ends the run; nothing moves across it */
+      continue;
+    }
+    size_t end = index + 1;
+    while (end < len && guni_combining_class(text[end]) != 0) {
+      ++end;
+    }
+    order_run(text + index, end - index);
+    index = end;
+  }
+}
+
+void guni_norm_compose_begin(GuniComposer * state, uint32_t first) {
+  state->starter = 0;
+  state->last_class = guni_combining_class(first);
+  state->have_starter = state->last_class == 0;
+  state->written = 1;
+}
+
+void guni_norm_compose_step(GuniComposer * state, uint32_t * text,
+    size_t index) {
+  uint32_t cp = text[index];
+  uint8_t combining = guni_combining_class(cp);
+  if (state->have_starter
+      && (state->last_class < combining || state->last_class == 0)) {
+    uint32_t composite = guni_compose(text[state->starter], cp);
+    if (composite != 0) {
+      text[state->starter] = composite;
+      /* last_class is deliberately not updated: the composed character is
+       * gone from the sequence, so what blocks the next one is still the
+       * class of the last character actually kept. */
+      return;
+    }
+  }
+  if (combining == 0) {
+    state->starter = state->written;
+    state->have_starter = true;
+  }
+  state->last_class = combining;
+  text[state->written++] = cp;
 }
 
 /**
@@ -313,53 +409,48 @@ static size_t compose_in_place(uint32_t * text, size_t len) {
   if (len == 0) {
     return 0;
   }
-  size_t starter = 0;       /* index of the last starter in the output */
-  bool have_starter = guni_combining_class(text[0]) == 0;
-  size_t written = 1;
-  uint8_t last_class = guni_combining_class(text[0]);
+  GuniComposer state;
+  guni_norm_compose_begin(&state, text[0]);
   for (size_t index = 1; index < len; ++index) {
-    uint32_t cp = text[index];
-    uint8_t combining = guni_combining_class(cp);
-    if (have_starter && (last_class < combining || last_class == 0)) {
-      uint32_t composite = guni_compose(text[starter], cp);
-      if (composite != 0) {
-        text[starter] = composite;
-        /* last_class is deliberately not updated: the composed character is
-         * gone from the sequence, so what blocks the next one is still the
-         * class of the last character actually kept. */
-        continue;
-      }
-    }
-    if (combining == 0) {
-      starter = written;
-      have_starter = true;
-    }
-    last_class = combining;
-    text[written++] = cp;
+    guni_norm_compose_step(&state, text, index);
   }
-  return written;
+  return state.written;
+}
+
+bool guni_norm_boundary_before(GUNI_NormForm form, uint32_t first) {
+  if (guni_combining_class(first) != 0) {
+    return false;
+  }
+  if (form == GUNI_NFD || form == GUNI_NFKD) {
+    return true;
+  }
+  /* Quick check MAYBE is exactly "can be the second half of a composite". */
+  return guni_quick_check(form, first) == GUNI_QC_YES;
+}
+
+/** Whether the text may be cut before @p cp: asked of what it decomposes to,
+ * because U+00E9 is NFD_QC=No and is nevertheless a perfectly good place to
+ * cut - it becomes "e" and a mark, and nothing before it can touch the "e". */
+static bool is_boundary(GUNI_NormForm form, uint32_t cp,
+    size_t * expansion_out) {
+  uint32_t buffer[GUNI_NORM_MAX_EXPANSION_NFKD];
+  size_t expansion = guni_norm_decompose_into(cp,
+      form == GUNI_NFKC || form == GUNI_NFKD, buffer);
+  if (expansion_out != NULL) {
+    *expansion_out = expansion;
+  }
+  return guni_norm_boundary_before(form, buffer[0]);
 }
 
 /**
- * Is @p cp a normalisation boundary for @p form?
- *
- * A starter whose quick-check property is YES: the text before it and the
- * text from it normalise independently, because YES means it never composes
- * with what precedes it and a starter means nothing reorders across it. This
- * is what lets the UTF-8 entry points work in a fixed buffer.
- */
-static bool is_boundary(GUNI_NormForm form, uint32_t cp) {
-  return guni_combining_class(cp) == 0 && guni_quick_check(form, cp) == GUNI_QC_YES;
-}
-
-/**
- * Decompose @p text into @p out with canonical ordering applied, writing at
+ * Decompose @p text into @p out and put it in canonical order, writing at
  * most @p cap and always reporting the length needed.
  *
- * The ordering is done as the codepoints are appended - each non-starter
- * bubbles back past the trailing marks with a higher class - so there is no
- * separate sort pass and no second buffer. Counting continues past the
- * overflow so that the caller learns the whole requirement from one call.
+ * Counting continues past the overflow so that the caller learns the whole
+ * requirement from one call. The ordering happens once, after the whole text
+ * is there, and not as each mark arrives: bubbling each mark back into place
+ * costs the square of a run of marks, and the length of a run is the input's
+ * to choose.
  */
 static size_t decompose_all(GUNI_NormForm form, const uint32_t * text,
     size_t len, uint32_t * out, size_t cap, bool * overflow) {
@@ -367,29 +458,19 @@ static size_t decompose_all(GUNI_NormForm form, const uint32_t * text,
   size_t written = 0;
   for (size_t index = 0; index < len; ++index) {
     uint32_t buffer[GUNI_NORM_MAX_EXPANSION_NFKD];
-    size_t count = decompose_into(text[index], compatibility, buffer);
+    size_t count = guni_norm_decompose_into(text[index], compatibility, buffer);
     for (size_t part = 0; part < count; ++part) {
-      if (written >= cap) {
+      if (written < cap) {
+        out[written] = buffer[part];
+      }
+      else {
         *overflow = true;
-        ++written;
-        continue;
       }
-      uint32_t cp = buffer[part];
-      uint8_t combining = guni_combining_class(cp);
-      size_t position = written;
-      if (combining != 0) {
-        while (position > 0) {
-          uint8_t previous = guni_combining_class(out[position - 1]);
-          if (previous == 0 || previous <= combining) {
-            break;
-          }
-          out[position] = out[position - 1];
-          --position;
-        }
-      }
-      out[position] = cp;
       ++written;
     }
+  }
+  if (!*overflow) {
+    guni_canonical_order(out, written);
   }
   return written;
 }
@@ -448,6 +529,7 @@ static size_t next_chunk_utf8(GUNI_NormForm form, const char * text, size_t len,
   size_t boundary_offset = 0;
   size_t boundary_count = 0;
   size_t scan = start;
+  size_t decomposed = 0;
   *count_out = 0;
   *truncated_out = false;
   *invalid_out = false;
@@ -466,10 +548,18 @@ static size_t next_chunk_utf8(GUNI_NormForm form, const char * text, size_t len,
       }
       cp = GUNI_REPLACEMENT_CHARACTER;
     }
-    if (count != 0 && is_boundary(form, cp)) {
+    size_t expansion = 0;
+    bool boundary = is_boundary(form, cp, &expansion);
+    if (count != 0 && boundary) {
       boundary_offset = scan;
       boundary_count = count;
     }
+    /* The chunk has to fit the working buffer once decomposed, which for
+     * eighteen codepoints out of one is what ends it. */
+    if (decomposed + expansion > GUNI_NORM_CHUNK) {
+      break;
+    }
+    decomposed += expansion;
     ++count;
     scan += used;
   }
@@ -623,7 +713,7 @@ GUNI_Result guni_is_normalized(GUNI_NormForm form, const uint32_t * text,
     size_t take = 0;
     size_t last_boundary = 0;
     while (index + take < len && take < GUNI_NORM_CHUNK / 2) {
-      if (take != 0 && is_boundary(form, text[index + take])) {
+      if (take != 0 && is_boundary(form, text[index + take], NULL)) {
         last_boundary = take;
       }
       ++take;

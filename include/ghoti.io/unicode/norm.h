@@ -190,11 +190,12 @@ GUNI_API GUNI_Result guni_normalize(GUNI_NormForm form, const uint32_t * text,
 /**
  * @brief Normalise UTF-8, reporting byte lengths.
  *
- * Processed between **normalisation boundaries** - a starter whose
- * quick-check property is YES, which is a position where the text before and
- * the text after normalise independently - so that the working buffer is a
- * fixed one on the stack rather than proportional to the input. Real text has
- * such a boundary at nearly every character.
+ * Processed between **normalisation boundaries** - positions where the text
+ * before and the text after normalise independently, such as before any
+ * character that decomposes to a starter which composes with nothing before
+ * it - so that the working buffer is a fixed one on the stack rather than
+ * proportional to the input. Real text has such a boundary at nearly every
+ * character.
  *
  * @param policy What ill-formed bytes do, per utf.h.
  * @return GUNI_OK; GUNI_ERR_LIMIT when @p cap is too small, with @p out_len

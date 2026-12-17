@@ -32,6 +32,7 @@
  * decomposes and composes.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -552,13 +553,13 @@ TEST(Normalize, Utf8QuickCheckSeesDisorderedMarks) {
 
 TEST(Normalize, ABoundaryFreeRunThatExpandsTooFarIsRefused) {
   /* The window is 512 codepoints in and 1,024 out, and the second bound is
-   * reachable on its own: U+FDFA expands to 18 and its NFKD quick check is No,
-   * so a run of them has no boundary to split at and 60 of them overflow the
-   * output window. Refused, with guni_stream_safe() and the codepoint entry
-   * point as the ways through - and the codepoint one has no window at all. */
+   * reachable on its own: U+0344 is a mark that decomposes into two, so 512
+   * of them after a letter overflow the output window with no boundary to
+   * split at. Refused, with guni_stream_safe() and the codepoint entry point
+   * as the ways through - and the codepoint one has no window at all. */
   std::string text = "a";
-  for (int index = 0; index < 60; ++index) {
-    text += "\xEF\xB7\xBA"; /* U+FDFA */
+  for (int index = 0; index < 512; ++index) {
+    text += "\xCD\x84"; /* U+0344 */
   }
   std::vector<char> out(text.size() * 20);
   size_t written = 0;
@@ -567,11 +568,11 @@ TEST(Normalize, ABoundaryFreeRunThatExpandsTooFarIsRefused) {
       GUNI_ERR_LIMIT);
   Codepoints codepoints;
   codepoints.push_back('a');
-  for (int index = 0; index < 60; ++index) {
-    codepoints.push_back(0xFDFA);
+  for (int index = 0; index < 512; ++index) {
+    codepoints.push_back(0x0344);
   }
   Codepoints decomposed = normalize(GUNI_NFKD, codepoints);
-  EXPECT_EQ(decomposed.size(), static_cast<size_t>(1 + 60 * 18));
+  EXPECT_EQ(decomposed.size(), static_cast<size_t>(1025));
 }
 
 TEST(Normalize, Utf8ErrorPathsAndLimits) {
@@ -684,6 +685,106 @@ TEST(Normalize, IsNormalizedHonoursItsLimitsAndItsWindow) {
                 &normalised),
       GUNI_OK);
   EXPECT_FALSE(normalised);
+}
+
+/* U+00E9 is NFD_QC=No, and was for that reason not treated as a place where
+ * the UTF-8 path could cut: more than 512 precomposed letters in a row, which
+ * is an ordinary paragraph, were refused under NFD and NFKD. */
+TEST(Normalize, Utf8HasABoundaryAtAPrecomposedCharacter) {
+  /* e acute, a Hangul syllable (three codepoints), and U+FDFA (eighteen). */
+  for (const char * character :
+      {"\xC3\xA9", "\xED\x95\x9C", "\xEF\xB7\xBA"}) {
+    std::string text;
+    for (int index = 0; index < 4000; ++index) {
+      text += character;
+    }
+    for (GUNI_NormForm form : {GUNI_NFD, GUNI_NFKD}) {
+      std::string out(text.size() * 12, '\0');
+      size_t written = 0;
+      ASSERT_EQ(guni_normalize_utf8(form, text.data(), text.size(),
+                    GUNI_INVALID_REFUSE, nullptr, out.data(), out.size(),
+                    &written),
+          GUNI_OK);
+      std::vector<uint32_t> codepoints(4000);
+      size_t count = 0;
+      ASSERT_EQ(guni_utf8_to_codepoints(text.data(), text.size(),
+                    GUNI_INVALID_REFUSE, codepoints.data(), codepoints.size(),
+                    &count),
+          GUNI_OK);
+      Codepoints whole = normalize(form, Codepoints(codepoints.begin(),
+          codepoints.begin() + (ptrdiff_t)count));
+      Codepoints chunked(whole.size() + 1);
+      size_t chunked_count = 0;
+      ASSERT_EQ(guni_utf8_to_codepoints(out.data(), written,
+                    GUNI_INVALID_REFUSE, chunked.data(), chunked.size(),
+                    &chunked_count),
+          GUNI_OK);
+      chunked.resize(chunked_count);
+      EXPECT_EQ(chunked, whole);
+    }
+  }
+}
+
+/* A run of marks in the worst order costs the square of its length to sort by
+ * insertion: 2^19 marks is 2^36 moves, which does not finish in a test run. */
+TEST(Normalize, ALongRunOfMarksOutOfOrderIsSortedStably) {
+  Codepoints text = {0x0061};
+  const uint32_t marks[] = {0x0345, 0x0301, 0x0300, 0x0316, 0x05B0, 0x0327};
+  const size_t count = size_t(1) << 19;
+  for (size_t index = 0; index < count; ++index) {
+    /* Higher classes first, and pairs of one class whose order must hold. */
+    text.push_back(marks[(index * 6) / count]);
+    if (index % 7 == 0) {
+      text.push_back(0x0302);
+    }
+  }
+  Codepoints expected = text;
+  std::stable_sort(expected.begin() + 1, expected.end(),
+      [](uint32_t left, uint32_t right) {
+        return guni_combining_class(left) < guni_combining_class(right);
+      });
+  Codepoints sorted = text;
+  guni_canonical_order(sorted.data(), sorted.size());
+  EXPECT_EQ(sorted, expected);
+  Codepoints decomposed(text.size());
+  size_t written = 0;
+  ASSERT_EQ(guni_normalize(GUNI_NFD, text.data(), text.size(), nullptr,
+                decomposed.data(), decomposed.size(), &written),
+      GUNI_OK);
+  EXPECT_EQ(decomposed, expected);
+}
+
+/* Every length around the switch between the two sorts, against a stable sort
+ * that shares no code with either. */
+TEST(Normalize, CanonicalOrderAgreesWithAStableSort) {
+  const uint32_t pool[] = {0x0061, 0x0345, 0x0301, 0x0300, 0x0316, 0x05B0,
+      0x0327, 0x0323, 0x034F, 0x1D165, 0x093C, 0x3099};
+  uint32_t state = 1;
+  for (size_t length = 0; length < 200; ++length) {
+    for (int round = 0; round < 40; ++round) {
+      Codepoints text;
+      for (size_t index = 0; index < length; ++index) {
+        state = state * 1103515245u + 12345u;
+        uint32_t pick = (state >> 16) % 12;
+        /* Starters rare, so that runs get past the threshold. */
+        text.push_back(pick == 0 && (state & 63u) != 0 ? 0x0301 : pool[pick]);
+      }
+      Codepoints expected = text;
+      auto begin = expected.begin();
+      while (begin != expected.end()) {
+        auto end = begin;
+        while (end != expected.end() && guni_combining_class(*end) != 0) {
+          ++end;
+        }
+        std::stable_sort(begin, end, [](uint32_t left, uint32_t right) {
+          return guni_combining_class(left) < guni_combining_class(right);
+        });
+        begin = end == expected.end() ? end : end + 1;
+      }
+      guni_canonical_order(text.data(), text.size());
+      ASSERT_EQ(text, expected) << "length " << length << " round " << round;
+    }
+  }
 }
 
 } // namespace

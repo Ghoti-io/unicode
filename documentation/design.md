@@ -413,12 +413,22 @@ decomposition**, which can be longer than the result, so `GUNI_ERR_LIMIT`
 reports a sufficient length rather than the exact one and success reports the
 exact one.
 
+Canonical ordering of a run of up to 32 marks is the insertion sort the
+Standard describes. A longer run is sorted by eight stable in-place
+partitions, one for each bit of the combining class, because the length of a
+run is the input's to choose and insertion costs its square.
+
 The one function with a fixed internal buffer is `guni_normalize_utf8()`,
 because UTF-8 in and UTF-8 out cannot be reordered in place. It processes the
-text between **normalisation boundaries** - a starter whose quick-check
-property is `YES`, a position where the text before and after normalise
-independently - with a 512-codepoint window. Real text has a boundary at
-nearly every character. A run of more than 512 codepoints without one is
+text between **normalisation boundaries** - a position where the text before
+and after normalise independently - with a window of 512 codepoints read and
+1,024 decomposed. The boundary is asked of what a character **decomposes to**:
+it falls before a character whose decomposition begins with a starter that, for
+the composing forms, cannot compose with anything before it. Asking the
+character's own quick check instead was wrong in one direction: `U+00E9` is
+`NFD_QC=No` and a perfectly good place to cut, and that rule refused any 512
+precomposed letters in a row under NFD. Real text has a boundary at nearly
+every character. A run of more than 512 codepoints without one is
 `GUNI_ERR_LIMIT`, and `guni_stream_safe()` is the documented way through;
 refusing beats truncating, and beats growing a buffer whose size the input
 chose. The codepoint entry point has no such limit, because it works in the
