@@ -757,15 +757,18 @@ TEST(Normalize, ALongRunOfMarksOutOfOrderIsSortedStably) {
 /* Every length around the switch between the two sorts, against a stable sort
  * that shares no code with either. */
 TEST(Normalize, CanonicalOrderAgreesWithAStableSort) {
+  /* Classes on both sides of every bit: U+0F71 is 129 and U+0E38 is 103,
+   * which a sort that lost the top bit would put the other way round. */
   const uint32_t pool[] = {0x0061, 0x0345, 0x0301, 0x0300, 0x0316, 0x05B0,
-      0x0327, 0x0323, 0x034F, 0x1D165, 0x093C, 0x3099};
+      0x0327, 0x0323, 0x034F, 0x1D165, 0x093C, 0x3099, 0x0F71, 0x0E38,
+      0x0E48};
   uint32_t state = 1;
   for (size_t length = 0; length < 200; ++length) {
     for (int round = 0; round < 40; ++round) {
       Codepoints text;
       for (size_t index = 0; index < length; ++index) {
         state = state * 1103515245u + 12345u;
-        uint32_t pick = (state >> 16) % 12;
+        uint32_t pick = (state >> 16) % 15;
         /* Starters rare, so that runs get past the threshold. */
         text.push_back(pick == 0 && (state & 63u) != 0 ? 0x0301 : pool[pick]);
       }

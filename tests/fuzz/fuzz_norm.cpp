@@ -24,7 +24,7 @@
  * The four normalisation forms on text nobody chose, checked against the
  * properties UAX #15 guarantees rather than against expected output.
  *
- * The first byte selects the form, per CONVENTIONS.md section 7, so one corpus
+ * The first byte selects the form, so one corpus
  * exercises all four. What is asserted:
  *
  *   * **idempotence**: normalising the output again changes nothing. This is
