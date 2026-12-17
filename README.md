@@ -10,25 +10,25 @@ This is what the library implements.
 
 - UTF-8 decode, encode and validation, and UTF-16 decode and encode.
 - Character properties, sets, and case mapping, over code points, UTF-8 or UTF-16, lone surrogates included, and in bounded steps over UTF-16.
-- NFC, NFD, NFKC and NFKD.
+- NFC, NFD, NFKC and NFKD, over code points, UTF-8 or UTF-16, and in bounded steps over UTF-16.
 - Grapheme, word and sentence boundaries, and line breaking, with word-list breaking for Thai, Lao, Khmer and Burmese.
 - The bidirectional algorithm, script runs, and character names.
 
 ## Before you call it
 
-- UTF-8 first; case mapping also takes UTF-16. There is no locale data, and nothing that touches the operating system. Collation and charset conversion are absent; [documentation/design.md](documentation/design.md) is where that is settled.
+- UTF-8 first; normalisation and case mapping also take UTF-16. There is no locale data, and nothing that touches the operating system. Collation and charset conversion are absent; [documentation/design.md](documentation/design.md) is where that is settled.
 - `guni_ucd_version()` is the Unicode version the tables were generated from. `guni_version_string()` is this library's own version.
-- Two things allocate: the bidi resolver, once a paragraph is longer than its stack buffer, and the Thai/Lao/Khmer/Burmese word-list segmenter, whose working memory is its cache. Everything else is a pure function over the caller's memory.
-- `NULL` for an allocator is cutil's default, and only those two ask for one.
+- Three things allocate: the bidi resolver, once a paragraph is longer than its stack buffer; UTF-16 normalisation of a whole string, for a long run of combining marks; and the Thai/Lao/Khmer/Burmese word-list segmenter, whose working memory is its cache. Everything else is a pure function over the caller's memory.
+- `NULL` for an allocator is cutil's default, and only those three ask for one. A normalisation stream asks its caller for memory instead.
 - The word lists are ICU's, about 1.4 MB of the library; their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 | Standard | What it means here |
 | --- | --- |
 | UTF-8 | `utf.h` decodes, encodes and validates. |
-| UAX #15 | NFC, NFD, NFKC and NFKD, over code points or UTF-8. |
+| UAX #15 | NFC, NFD, NFKC and NFKD, over code points, UTF-8 or UTF-16. |
 | UAX #29 | Grapheme, word and sentence boundaries. |
 | UAX #14 | Line breaking, including the CSS `line-break` tailorings. |
-| UAX #9 | The bidirectional algorithm. The one allocating call. |
+| UAX #9 | The bidirectional algorithm. |
 | UTS #39 | Script runs and itemisation. |
 | Character names | `guni_name()`. The name tables are their own translation units; a program that never calls them does not pull them in by including the other headers. |
 
@@ -113,7 +113,7 @@ Everything is prefixed `guni_` / `GUNI_`, under `<ghoti.io/unicode/...>`.
 Found through pkg-config, and the installed `.pc` file names it, so a
 program that links `ghoti.io-unicode-0` links this too.
 
-- [ghoti.io-cutil](https://github.com/Ghoti-io/cutil) — the allocator the bidi resolver uses.
+- [ghoti.io-cutil](https://github.com/Ghoti-io/cutil) — the allocator the bidi resolver and UTF-16 normalisation use.
 
 ## Documentation
 

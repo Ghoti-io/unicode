@@ -29,8 +29,6 @@
  * declares the typedef.
  *
  * `make check-symbols` fails if an exported symbol is missing from this list.
- *
- * See CONVENTIONS.md section 4.
  */
 
 #ifndef GHOTI_IO_GUNI_NAMESPACE_H
@@ -90,6 +88,7 @@
 #define GUNI_ScriptRun GHOTIIO_UNICODE(GUNI_ScriptRun)
 #define GUNI_LineBreakTailoring GHOTIIO_UNICODE(GUNI_LineBreakTailoring)
 #define GUNI_NormForm GHOTIIO_UNICODE(GUNI_NormForm)
+#define GUNI_NormStream GHOTIIO_UNICODE(GUNI_NormStream)
 #define GUNI_Range GHOTIIO_UNICODE(GUNI_Range)
 #define GUNI_Utf8Iter GHOTIIO_UNICODE(GUNI_Utf8Iter)
 
@@ -144,6 +143,7 @@
 #define guni_is_noncharacter GHOTIIO_UNICODE(guni_is_noncharacter)
 #define guni_is_normalized GHOTIIO_UNICODE(guni_is_normalized)
 #define guni_is_normalized_utf8 GHOTIIO_UNICODE(guni_is_normalized_utf8)
+#define guni_is_normalized_utf16 GHOTIIO_UNICODE(guni_is_normalized_utf16)
 #define guni_is_stream_safe GHOTIIO_UNICODE(guni_is_stream_safe)
 #define guni_is_surrogate GHOTIIO_UNICODE(guni_is_surrogate)
 #define guni_joining_group GHOTIIO_UNICODE(guni_joining_group)
@@ -152,6 +152,9 @@
 #define guni_line_break_resolve GHOTIIO_UNICODE(guni_line_break_resolve)
 #define guni_normalize GHOTIIO_UNICODE(guni_normalize)
 #define guni_normalize_utf8 GHOTIIO_UNICODE(guni_normalize_utf8)
+#define guni_normalize_utf16 GHOTIIO_UNICODE(guni_normalize_utf16)
+#define guni_norm_stream_init GHOTIIO_UNICODE(guni_norm_stream_init)
+#define guni_norm_stream_step GHOTIIO_UNICODE(guni_norm_stream_step)
 #define guni_name GHOTIIO_UNICODE(guni_name)
 #define guni_name_alias GHOTIIO_UNICODE(guni_name_alias)
 #define guni_name_alias_count GHOTIIO_UNICODE(guni_name_alias_count)
@@ -167,6 +170,7 @@
 #define guni_quick_check GHOTIIO_UNICODE(guni_quick_check)
 #define guni_quick_check_text GHOTIIO_UNICODE(guni_quick_check_text)
 #define guni_quick_check_utf8 GHOTIIO_UNICODE(guni_quick_check_utf8)
+#define guni_quick_check_utf16 GHOTIIO_UNICODE(guni_quick_check_utf16)
 #define guni_script GHOTIIO_UNICODE(guni_script)
 #define guni_script_extensions GHOTIIO_UNICODE(guni_script_extensions)
 #define guni_script_items GHOTIIO_UNICODE(guni_script_items)

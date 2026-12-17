@@ -1118,12 +1118,31 @@ check-oracle-icu-sa: dict-present $(TEST_EXECUTABLES)
 	$(call run-oracle,icu,tools/oracle/sa_break_diff.py \
 		--cases $(SA_CASES) --floor $(SA_FLOOR))
 
+# Normalisation and case mapping of UTF-16, lone surrogates included, against
+# ICU, which works on UTF-16 itself. This library's half is a small program
+# linked to the archive, so the gate needs no test runner.
+UTF16_CASES ?= 20000
+UTF16_SEED ?= 20261217
+UTF16_ASK := $(APP_DIR)/guni_utf16_ask$(EXE_EXTENSION)
+
+$(UTF16_ASK): tools/oracle/guni_utf16_ask.c $(APP_DIR)/$(STATIC_TARGET) \
+		$(FLAGS_STAMP) | $(APP_DIR)/$(TARGET)
+	@printf "\n### Compiling guni_utf16_ask ###\n"
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(UNICODELIBRARY) $(CUTIL_LIBS)
+
+check-oracle-icu-utf16: ## Compare UTF-16 normalisation and case mapping against ICU
+check-oracle-icu-utf16: $(UTF16_ASK)
+	$(call run-oracle,icu,tools/oracle/utf16_diff.py --ours $(UTF16_ASK) \
+		--cases $(UTF16_CASES) --seed $(UTF16_SEED))
+
 check-oracles: ## Run every differential
 check-oracles: check-oracle-unicodedata check-oracle-unicodedata-strict \
-	check-oracle-icu check-oracle-icu-sa
+	check-oracle-icu check-oracle-icu-sa check-oracle-icu-utf16
 
 .PHONY: check-oracle-unicodedata check-oracle-unicodedata-strict
 .PHONY: check-oracle-icu check-oracle-icu-exhaustive check-oracle-icu-sa
+.PHONY: check-oracle-icu-utf16
 .PHONY: check-oracles oracle-images oracle-clean
 
 ####################################################################

@@ -69,6 +69,57 @@ std::vector<uint32_t> normalize(GUNI_NormForm form,
   return out;
 }
 
+/**
+ * The bytes again, two to a code unit, so that any sequence of code units is
+ * reached, lone surrogates included: the UTF-16 path and its stream against
+ * the codepoint one.
+ */
+void check_utf16(GUNI_NormForm form, const uint8_t * data, size_t size) {
+  std::vector<uint16_t> units(size / 2);
+  if (!units.empty()) {
+    std::memcpy(units.data(), data, units.size() * sizeof(uint16_t));
+  }
+  std::vector<uint32_t> input;
+  for (size_t at = 0; at < units.size();) {
+    uint32_t cp = 0;
+    at += guni_utf16_decode(units.data() + at, units.size() - at, &cp);
+    input.push_back(cp);
+  }
+  std::vector<uint16_t> expected;
+  for (uint32_t cp : normalize(form, input)) {
+    uint16_t pair[GUNI_UTF16_MAX_LENGTH];
+    size_t count = guni_utf16_encode(cp, pair);
+    expected.insert(expected.end(), pair, pair + count);
+  }
+
+  GUNI_NormStream stream;
+  if (guni_norm_stream_init(&stream, form, units.size(), nullptr) != GUNI_OK) {
+    std::abort();
+  }
+  const size_t budget = 1 + size % 13;
+  std::vector<uint32_t> work;
+  std::vector<uint16_t> out;
+  uint16_t piece[5];
+  while (!stream.done) {
+    size_t written = 0;
+    GUNI_Result result = guni_norm_stream_step(&stream, units.data(),
+        work.data(), work.size(), budget, piece, 2 + size % 4, &written);
+    out.insert(out.end(), piece, piece + written);
+    if (result == GUNI_ERR_LIMIT && stream.work_needed > work.size()) {
+      work.resize(stream.work_needed);
+    }
+    else if (result != GUNI_OK) {
+      std::abort();
+    }
+    if (stream.work > budget + GUNI_STREAM_MAX_OVERRUN) {
+      std::abort();
+    }
+  }
+  if (out != expected) {
+    std::abort();
+  }
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
@@ -78,6 +129,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   const GUNI_NormForm form = static_cast<GUNI_NormForm>(data[0] % GUNI_NORM_FORM_COUNT);
   const char * text = reinterpret_cast<const char *>(data + 1);
   const size_t length = size - 1;
+
+  check_utf16(form, data + 1, size - 1);
 
   /* The input as codepoints, through the decoder's replacing policy so that
    * any bytes at all become text. */

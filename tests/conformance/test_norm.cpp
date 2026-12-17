@@ -261,6 +261,69 @@ TEST(Normalization, TheUtf8EntryPointAgreesWithTheCodepointOne) {
   EXPECT_GT(checked, static_cast<size_t>(90000));
 }
 
+/** A column as UTF-16. */
+std::vector<uint16_t> to_utf16(const Codepoints & input) {
+  std::vector<uint16_t> out;
+  for (uint32_t cp : input) {
+    uint16_t units[GUNI_UTF16_MAX_LENGTH];
+    size_t count = guni_utf16_encode(cp, units);
+    out.insert(out.end(), units, units + count);
+  }
+  return out;
+}
+
+TEST(Normalization, TheUtf16PathsSatisfyTheFilesInvariants) {
+  /* The same invariants through the streaming normaliser: every column in
+   * every form, whole and one unit of work at a time. */
+  const int expected[GUNI_NORM_FORM_COUNT][5] = {
+    {1, 1, 1, 3, 3}, /* NFC */
+    {2, 2, 2, 4, 4}, /* NFD */
+    {3, 3, 3, 3, 3}, /* NFKC */
+    {4, 4, 4, 4, 4}, /* NFKD */
+  };
+  size_t checked = 0;
+  std::vector<uint32_t> work(1024);
+  for (const Row & row : suite().rows()) {
+    for (int column = 0; column < 5; ++column) {
+      const std::vector<uint16_t> source = to_utf16(row.column[column]);
+      for (int form = 0; form < GUNI_NORM_FORM_COUNT; ++form) {
+        const GUNI_NormForm which = static_cast<GUNI_NormForm>(form);
+        const std::vector<uint16_t> want =
+            to_utf16(row.column[expected[form][column]]);
+        std::vector<uint16_t> out(source.size() * 18 + 2);
+        size_t written = 0;
+        ASSERT_EQ(guni_normalize_utf16(which, source.data(), source.size(),
+                      nullptr, nullptr, out.data(), out.size(), &written),
+            GUNI_OK);
+        ASSERT_EQ(std::vector<uint16_t>(out.begin(),
+                      out.begin() + (ptrdiff_t)written),
+            want)
+            << "line " << row.line << " column " << column + 1 << " form "
+            << form;
+        GUNI_NormStream stream;
+        ASSERT_EQ(guni_norm_stream_init(&stream, which, source.size(),
+                      nullptr),
+            GUNI_OK);
+        size_t total = 0;
+        while (!stream.done) {
+          ASSERT_EQ(guni_norm_stream_step(&stream, source.data(), work.data(),
+                        work.size(), 1, out.data() + total,
+                        out.size() - total, &written),
+              GUNI_OK);
+          total += written;
+        }
+        ASSERT_EQ(std::vector<uint16_t>(out.begin(),
+                      out.begin() + (ptrdiff_t)total),
+            want)
+            << "stream, line " << row.line << " column " << column + 1
+            << " form " << form;
+      }
+      ++checked;
+    }
+  }
+  EXPECT_GT(checked, static_cast<size_t>(90000));
+}
+
 TEST(Normalization, EveryCodepointTheFileDoesNotListIsUnchanged) {
   /* The file's CONFORMANCE section 2, and the half that implementations skip.
    * Part 1 lists every codepoint with a decomposition; for every other
@@ -272,11 +335,6 @@ TEST(Normalization, EveryCodepointTheFileDoesNotListIsUnchanged) {
     if (suite().listed().count(cp) != 0) {
       ++skipped;
       continue;
-    }
-    if (guni_is_surrogate(cp)) {
-      /* A surrogate is not text; the file's requirement is about characters,
-       * and no UTF-8 encodes one. It still has to be the identity, which is
-       * checked through the codepoint entry point. */
     }
     uint32_t single = cp;
     for (int form = 0; form < GUNI_NORM_FORM_COUNT; ++form) {
@@ -290,6 +348,18 @@ TEST(Normalization, EveryCodepointTheFileDoesNotListIsUnchanged) {
           << " is not listed in Part 1 and is not unchanged";
       ASSERT_EQ(out[0], cp) << "U+" << std::hex << cp << " form " << std::dec
                             << form;
+
+      /* And through UTF-16, where a surrogate is a lone code unit. */
+      uint16_t units[GUNI_UTF16_MAX_LENGTH];
+      uint16_t back[GUNI_UTF16_MAX_LENGTH];
+      const size_t count = guni_utf16_encode(cp, units);
+      ASSERT_EQ(guni_normalize_utf16(static_cast<GUNI_NormForm>(form), units,
+                    count, nullptr, nullptr, back, GUNI_UTF16_MAX_LENGTH,
+                    &written),
+          GUNI_OK);
+      ASSERT_EQ(written, count) << "U+" << std::hex << cp;
+      ASSERT_EQ(memcmp(back, units, count * sizeof(uint16_t)), 0)
+          << "U+" << std::hex << cp;
     }
     ++checked;
   }

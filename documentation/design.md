@@ -132,7 +132,7 @@ point that takes `const uint32_t *, size_t` and reports indices. `regex`'s
 existing break API is already the first shape and `text`'s NFC is already the
 second; both are kept.
 
-**Normalisation and case mapping also take UTF-16.** Converting at the edge
+**Normalisation and case mapping also take UTF-16.** (§6.5, §8.1.) Converting at the edge
 was the first answer, and it cannot serve a caller whose strings are any
 sequence of code units, which is what a String is in ECMA-262: a surrogate
 that is not half of a pair has no UTF-8 spelling, `cutil`'s conversion rejects
@@ -414,7 +414,7 @@ what makes normalising a stream in bounded memory possible. The library
 exposes the check and the transform (`guni_stream_safe()`).
 
 **What was built, which is not quite what this section first said.** The
-normaliser needs no working buffer at all, and so has no bound to state: it
+codepoint normaliser needs no working buffer at all, and so has no bound to state: it
 decomposes and canonically orders *into the caller's output buffer*, inserting
 each mark into the trailing run as it goes, and then composes in place over
 what it wrote. The cost of that is one thing a caller has to know, and it is
@@ -428,7 +428,7 @@ Standard describes. A longer run is sorted by eight stable in-place
 partitions, one for each bit of the combining class, because the length of a
 run is the input's to choose and insertion costs its square.
 
-The one function with a fixed internal buffer is `guni_normalize_utf8()`,
+The one function that can refuse a long run is `guni_normalize_utf8()`,
 because UTF-8 in and UTF-8 out cannot be reordered in place. It processes the
 text between **normalisation boundaries** - a position where the text before
 and after normalise independently - with a window of 512 codepoints read and
@@ -443,6 +443,38 @@ every character. A run of more than 512 codepoints without one is
 refusing beats truncating, and beats growing a buffer whose size the input
 chose. The codepoint entry point has no such limit, because it works in the
 caller's buffer and there is nothing to overflow.
+
+---
+
+### 6.5 UTF-16, a bounded amount at a time
+
+`guni_normalize_utf16()`, `guni_is_normalized_utf16()` and `GUNI_NormStream`
+are one engine. It takes the text a segment at a time, from one normalisation
+boundary to the next, and decomposes, orders, composes and writes each, in a
+working buffer and not in the output - so the length it reports is exact, and
+no run of characters is too long for it.
+
+A segment is usually a character and its marks, and can be the whole text. Two
+things follow. **Ordering cannot be insertion**: a run of more than 32 marks
+is sorted by counting its combining classes, which is stable, linear and
+resumable, and needs room for a second copy of the run. And **every phase is a
+loop that stops between elements**, so a step costs at most its budget plus
+`GUNI_STREAM_MAX_OVERRUN`, including when it is one run of 2^30 marks being
+sorted. The whole is at most 24 units of work for each codepoint of the
+decomposition.
+
+**The working buffer is the caller's.** Its size is not known in advance, and
+a caller that meters memory has to see it, so the stream asks: a step that
+needs more returns `GUNI_ERR_LIMIT` with the capacity wanted, keeps its place,
+and goes on when given a buffer that begins with the old one's contents. The
+two whole-text functions start with 256 codepoints of stack and grow through
+the allocator they are given, as `guni_bidi_levels_with_allocator()` does.
+Refusing a long run, as `guni_normalize_utf8()` does, was not open to them:
+ECMA-262's `normalize` answers for every string.
+
+The bound is measured two ways: by the work each step reports, and by
+`tests/unit/test_bounded.cpp`, which takes the text and the buffer away
+between steps and counts the pages each step touched.
 
 ---
 
@@ -1034,6 +1066,13 @@ Two things are specific to Unicode oracles:
   not filed under the divergence. The characters that diverge stay in the pool,
   so a difference of any other shape at them still fails.
 
+**UTF-16 normalisation and case mapping** have the same ICU image as their
+oracle (`make check-oracle-icu-utf16`): ICU works on UTF-16 and takes lone
+surrogates, so every question can be put to it as asked - the four forms, upper
+and lower in the root, Turkish, Azerbaijani and Lithuanian locales, both
+foldings - over every codepoint between the characters the conditions look
+for, a lone surrogate at every position, and random strings.
+
 ### 12.5 Fuzzing
 
 `tests/fuzz/fuzz_utf.cpp` (the decoder under every policy),
@@ -1087,7 +1126,7 @@ src/
 tools/ucd/
   fetch.sh  gen_tables.py  gen_sweep.py  test_gen.py  UCD_VERSION
 tools/oracle/
-  unicodedata_diff.py  icu_break.cpp
+  unicodedata_diff.py  icu_break.cpp  utf16_diff.py  icu_utf16.cpp
 tests/
   unit/  conformance/  fuzz/  data/ucd/<version>/  data/sweep/
 ```

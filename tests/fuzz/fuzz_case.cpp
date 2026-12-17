@@ -73,6 +73,67 @@ std::vector<uint32_t> fold(const std::vector<uint32_t> & text, bool turkic) {
 
 } // namespace
 
+namespace {
+
+/**
+ * The bytes again, two to a code unit, lone surrogates included: the case
+ * stream against the codepoint mappings.
+ */
+void check_utf16(GUNI_CaseTailoring tailoring, const uint8_t * data,
+    size_t size) {
+  std::vector<uint16_t> units(size / 2);
+  if (!units.empty()) {
+    std::memcpy(units.data(), data, units.size() * sizeof(uint16_t));
+  }
+  std::vector<uint32_t> input;
+  for (size_t at = 0; at < units.size();) {
+    uint32_t cp = 0;
+    at += guni_utf16_decode(units.data() + at, units.size() - at, &cp);
+    input.push_back(cp);
+  }
+  const GUNI_CaseOp op = static_cast<GUNI_CaseOp>(size % 2);
+  std::vector<uint32_t> mapped(input.size() * GUNI_CASE_MAX_EXPANSION + 1);
+  size_t count = 0;
+  GUNI_Result result = op == GUNI_CASE_OP_UPPER
+      ? guni_to_upper(input.data(), input.size(), tailoring, nullptr,
+            mapped.data(), mapped.size(), &count)
+      : guni_to_lower(input.data(), input.size(), tailoring, nullptr,
+            mapped.data(), mapped.size(), &count);
+  if (result != GUNI_OK) {
+    std::abort();
+  }
+  std::vector<uint16_t> expected;
+  for (size_t index = 0; index < count; ++index) {
+    uint16_t pair[GUNI_UTF16_MAX_LENGTH];
+    size_t length = guni_utf16_encode(mapped[index], pair);
+    expected.insert(expected.end(), pair, pair + length);
+  }
+
+  GUNI_CaseStream stream;
+  if (guni_case_stream_init(&stream, op, tailoring, units.size(), nullptr)
+      != GUNI_OK) {
+    std::abort();
+  }
+  const size_t budget = 1 + size % 13;
+  std::vector<uint16_t> out;
+  uint16_t piece[GUNI_CASE_STREAM_MIN_CAP];
+  while (!stream.done) {
+    size_t written = 0;
+    if (guni_case_stream_step(&stream, units.data(), budget, piece,
+            GUNI_CASE_STREAM_MIN_CAP, &written)
+            != GUNI_OK
+        || stream.work > budget + GUNI_STREAM_MAX_OVERRUN) {
+      std::abort();
+    }
+    out.insert(out.end(), piece, piece + written);
+  }
+  if (out != expected) {
+    std::abort();
+  }
+}
+
+} // namespace
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   if (size < 2) {
     return 0;
@@ -82,6 +143,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   const bool turkic = (data[0] & 0x80u) != 0;
   const char * text = reinterpret_cast<const char *>(data + 1);
   const size_t length = size - 1;
+
+  check_utf16(tailoring, data + 1, size - 1);
 
   std::vector<uint32_t> input;
   size_t count = 0;

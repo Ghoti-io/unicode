@@ -31,7 +31,9 @@
  * means. NFKC and NFKD are what a security check or a search index wants,
  * and are the two with an 18-codepoint expansion.
  *
- * Nothing here allocates. Everything writes into a caller's buffer and
+ * Only guni_normalize_utf16() and guni_is_normalized_utf16() allocate, and
+ * only for a long run of characters that have to be ordered or composed
+ * together. Everything else writes into a caller's buffer and
  * reports the length it needs (design.md section 4.5), and the expansion
  * constants in enums.h let a caller size that buffer without a preflight
  * call at all.
@@ -40,6 +42,7 @@
 #ifndef GHOTI_IO_GUNI_NORM_H
 #define GHOTI_IO_GUNI_NORM_H
 
+#include <ghoti.io/unicode/allocator.h>
 #include <ghoti.io/unicode/char.h>
 #include <ghoti.io/unicode/core.h>
 #include <ghoti.io/unicode/enums.h>
@@ -247,6 +250,136 @@ GUNI_API bool guni_is_stream_safe(const uint32_t * text, size_t len,
  */
 GUNI_API GUNI_Result guni_stream_safe(const uint32_t * text, size_t len,
     const GUNI_Limits * limits, uint32_t * out, size_t cap, size_t * out_len);
+
+// --------------------------------------------------------------------------
+// UTF-16
+//
+// The text is any sequence of code units, read as guni_utf16_decode() reads
+// it. A surrogate that is not half of a pair has combining class 0, no
+// decomposition and composes with nothing, so it passes through unchanged and
+// nothing reorders or composes across it. Normalisation never puts two lone
+// surrogates next to each other that were not already: it removes a character
+// only by composing it into one before it.
+// --------------------------------------------------------------------------
+
+/// @brief guni_quick_check_text() over UTF-16. A lone surrogate answers
+/// GUNI_QC_YES.
+GUNI_API GUNI_QuickCheck guni_quick_check_utf16(GUNI_NormForm form,
+    const uint16_t * text, size_t len);
+
+/**
+ * @brief Is this UTF-16 text already in @p form?
+ *
+ * Exact for every text, however long its runs of marks.
+ *
+ * @param allocator For working memory, needed only by a run too long for the
+ *        stack. NULL is the default allocator.
+ * @return GUNI_OK, GUNI_ERR_INVALID, GUNI_ERR_OOM, or GUNI_ERR_LIMIT when the
+ *         text is longer than `max_text_bytes`, counted as two bytes a code
+ *         unit.
+ */
+GUNI_API GUNI_Result guni_is_normalized_utf16(GUNI_NormForm form,
+    const uint16_t * text, size_t len, const GUNI_Limits * limits,
+    const GUNI_Allocator * allocator, bool * out);
+
+/**
+ * @brief Normalise UTF-16.
+ *
+ * Unlike guni_normalize(), success and GUNI_ERR_LIMIT both report the exact
+ * length in code units, composing forms included: the decomposition is held
+ * in working memory and not in @p out. No run of characters is too long.
+ *
+ * @param out Receives the result. May be NULL when @p cap is 0. Its contents
+ *        are unspecified after a failure.
+ * @param allocator For working memory, needed only by a run too long for the
+ *        stack. NULL is the default allocator.
+ * @return GUNI_OK, GUNI_ERR_INVALID, GUNI_ERR_OOM, or GUNI_ERR_LIMIT when
+ *         @p cap is too small (@p out_len has the requirement) or the text is
+ *         longer than `max_text_bytes` (@p out_len is 0).
+ */
+GUNI_API GUNI_Result guni_normalize_utf16(GUNI_NormForm form,
+    const uint16_t * text, size_t len, const GUNI_Limits * limits,
+    const GUNI_Allocator * allocator, uint16_t * out, size_t cap,
+    size_t * out_len);
+
+/**
+ * @brief A normalisation of one UTF-16 string, in progress.
+ *
+ * The caller owns it, and the working buffer that goes with it. It holds no
+ * pointer, so it may be copied or moved, and the text, the output and the
+ * working buffer may be at different addresses at each step; there is nothing
+ * to free. Read `done`, `work` and `work_needed`; the other members are the
+ * library's. It is about 2 KiB.
+ */
+typedef struct {
+  bool done;          ///< Set by a step that has finished the text.
+  size_t work;        ///< What the last step did, in units of work.
+  size_t work_needed; ///< The capacity to offer, after GUNI_ERR_LIMIT.
+  size_t length;      ///< Private: the text's length in code units.
+  size_t position;    ///< Private: the next code unit to decompose.
+  size_t held;        ///< Private: codepoints of the segment in hand.
+  size_t cursor;      ///< Private.
+  size_t run_start;   ///< Private.
+  size_t run_end;     ///< Private.
+  size_t starter;     ///< Private.
+  size_t written;     ///< Private.
+  size_t counts[256]; ///< Private: of the combining classes in a long run.
+  uint8_t form;       ///< Private.
+  uint8_t phase;      ///< Private.
+  uint8_t previous_class; ///< Private.
+  uint8_t last_class;     ///< Private.
+  bool have_starter;      ///< Private.
+  bool unordered;         ///< Private.
+} GUNI_NormStream;
+
+/// The smallest output buffer guni_norm_stream_step() accepts, in code units.
+#define GUNI_NORM_STREAM_MIN_CAP 2
+
+/**
+ * @brief Begin normalising a string of @p len code units.
+ *
+ * @return GUNI_OK, GUNI_ERR_INVALID, or GUNI_ERR_LIMIT when the text is longer
+ *         than `max_text_bytes`, counted as two bytes a code unit.
+ */
+GUNI_API GUNI_Result guni_norm_stream_init(GUNI_NormStream * stream,
+    GUNI_NormForm form, size_t len, const GUNI_Limits * limits);
+
+/**
+ * @brief Do a bounded amount more.
+ *
+ * Call until `stream->done`, appending what each call writes; the outputs
+ * joined together are exactly what guni_normalize_utf16() gives.
+ *
+ * One unit of work is one code unit read or one codepoint of the
+ * decomposition moved once. A step does no more than
+ * `max_work + GUNI_STREAM_MAX_OVERRUN`, whatever the text, and makes progress
+ * unless it returns GUNI_ERR_LIMIT. The total over a string is at most 24
+ * units for each codepoint of its decomposition.
+ *
+ * **The working buffer** holds the characters that have to be ordered and
+ * composed together: usually a handful, and as long as the text when the text
+ * is one run of marks. A step that needs more than @p work_cap returns
+ * GUNI_ERR_LIMIT with `stream->work_needed` set; give the next step a buffer
+ * at least that large **whose first @p work_cap elements are those of this
+ * one**, as realloc() does, and nothing is lost. `out_len` and `work` are good
+ * after GUNI_ERR_LIMIT as after GUNI_OK. A caller may begin with no buffer at
+ * all; 64 codepoints serve nearly all text, and no text needs more than
+ * `2 * len * GUNI_NORM_MAX_EXPANSION_NFKD`.
+ *
+ * @param stream From guni_norm_stream_init().
+ * @param text The same code units at every step, `len` of them.
+ * @param work The working buffer, preserved between steps.
+ * @param work_cap How many codepoints it holds.
+ * @param max_work The budget, at least 1.
+ * @param out Receives this step's output.
+ * @param cap How many code units @p out holds: at least
+ *        GUNI_NORM_STREAM_MIN_CAP. A step stops early when it is full.
+ * @param out_len Receives how many were written.
+ * @return GUNI_OK, GUNI_ERR_INVALID, or GUNI_ERR_LIMIT as above.
+ */
+GUNI_API GUNI_Result guni_norm_stream_step(GUNI_NormStream * stream,
+    const uint16_t * text, uint32_t * work, size_t work_cap, size_t max_work,
+    uint16_t * out, size_t cap, size_t * out_len);
 
 #ifdef __cplusplus
 }

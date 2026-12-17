@@ -42,7 +42,8 @@ extern "C" {
 
 /**
  * How far past its budget one step of a resumable operation may go, in units
- * of work (see guni_case_stream_step()).
+ * of work (see guni_case_stream_step() and
+ * guni_norm_stream_step()).
  */
 #define GUNI_STREAM_MAX_OVERRUN 256
 
@@ -52,7 +53,7 @@ extern "C" {
 /**
  * @brief Result code for unicode library operations.
  *
- * The fixed vocabulary of CONVENTIONS.md section 5. Zero is success and
+ * The vocabulary the Ghoti.io libraries share. Zero is success and
  * GUNI_RESULT_COUNT closes the enum so that a test can check the string table
  * is complete.
  */
