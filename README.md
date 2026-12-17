@@ -8,15 +8,15 @@ properties, normalisation, case mapping, segmentation and character names.
 
 This is what the library implements.
 
-- UTF-8 decode, encode and validation.
-- Character properties, sets, and case mapping.
+- UTF-8 decode, encode and validation, and UTF-16 decode and encode.
+- Character properties, sets, and case mapping, over code points, UTF-8 or UTF-16, lone surrogates included, and in bounded steps over UTF-16.
 - NFC, NFD, NFKC and NFKD.
 - Grapheme, word and sentence boundaries, and line breaking, with word-list breaking for Thai, Lao, Khmer and Burmese.
 - The bidirectional algorithm, script runs, and character names.
 
 ## Before you call it
 
-- UTF-8 first. There is no locale data, and nothing that touches the operating system. Collation and charset conversion are absent; [documentation/design.md](documentation/design.md) is where that is settled.
+- UTF-8 first; case mapping also takes UTF-16. There is no locale data, and nothing that touches the operating system. Collation and charset conversion are absent; [documentation/design.md](documentation/design.md) is where that is settled.
 - `guni_ucd_version()` is the Unicode version the tables were generated from. `guni_version_string()` is this library's own version.
 - Two things allocate: the bidi resolver, once a paragraph is longer than its stack buffer, and the Thai/Lao/Khmer/Burmese word-list segmenter, whose working memory is its cache. Everything else is a pure function over the caller's memory.
 - `NULL` for an allocator is cutil's default, and only those two ask for one.

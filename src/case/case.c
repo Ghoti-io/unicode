@@ -37,6 +37,7 @@
 #include <ghoti.io/unicode/case.h>
 #include <string.h>
 #include "../char/tables/tables.h"
+#include "case_internal.h"
 
 /** The row for a codepoint, or GUNI_CASE_COUNT. */
 static size_t case_row(uint32_t cp) {
@@ -308,9 +309,9 @@ static bool condition_holds(uint8_t condition, const uint32_t * text,
  * rather than indexed - and the scan only happens for a codepoint that has a
  * case row at all.
  */
-static size_t full_mapping(const uint32_t * text, size_t len, size_t position,
-    int column, GUNI_CaseTailoring tailoring, uint32_t * buffer) {
-  uint32_t cp = text[position];
+size_t guni_case_map_one(uint32_t cp, int column,
+    GUNI_CaseTailoring tailoring, GuniCaseHolds holds, const void * context,
+    uint32_t * buffer) {
   for (size_t index = 0; index < GUNI_CASE_CONDITIONAL_COUNT; ++index) {
     const GuniCaseConditional * entry = &guni_case_conditional[index];
     if (entry->codepoint != cp) {
@@ -320,7 +321,7 @@ static size_t full_mapping(const uint32_t * text, size_t len, size_t position,
         && entry->language != (uint8_t)tailoring) {
       continue;
     }
-    if (!condition_holds(entry->condition, text, len, position)) {
+    if (!holds(entry->condition, context)) {
       continue;
     }
     size_t length = entry->length[column];
@@ -351,6 +352,25 @@ static size_t full_mapping(const uint32_t * text, size_t len, size_t position,
   }
   buffer[0] = (mapped != 0) ? mapped : cp;
   return 1;
+}
+
+/** A position in a whole text, which is where case.c's conditions look. */
+typedef struct {
+  const uint32_t * text;
+  size_t length;
+  size_t position;
+} TextPosition;
+
+static bool holds_in_text(uint8_t condition, const void * context) {
+  const TextPosition * at = (const TextPosition *)context;
+  return condition_holds(condition, at->text, at->length, at->position);
+}
+
+static size_t full_mapping(const uint32_t * text, size_t len, size_t position,
+    int column, GUNI_CaseTailoring tailoring, uint32_t * buffer) {
+  TextPosition at = {text, len, position};
+  return guni_case_map_one(text[position], column, tailoring, holds_in_text,
+      &at, buffer);
 }
 
 static GUNI_Result mapping_at(const uint32_t * text, size_t len,
@@ -393,7 +413,7 @@ GUNI_Result guni_to_title_at(const uint32_t * text, size_t len, size_t position,
 // --------------------------------------------------------------------------
 
 /** The full fold of one character, which has no conditions. */
-static size_t fold_mapping(uint32_t cp, bool turkic, uint32_t * buffer) {
+size_t guni_case_fold_one(uint32_t cp, bool turkic, uint32_t * buffer) {
   if (turkic) {
     for (size_t index = 0; index < GUNI_TURKIC_FOLD_COUNT; ++index) {
       if (guni_turkic_fold_from[index] == cp) {
@@ -455,7 +475,7 @@ static GUNI_Result map_string(const uint32_t * text, size_t len, int column,
     uint32_t buffer[GUNI_CASE_MAX_EXPANSION];
     size_t length;
     if (column < 0) {
-      length = fold_mapping(text[index], turkic, buffer);
+      length = guni_case_fold_one(text[index], turkic, buffer);
     }
     else if (title_starts != NULL) {
       length = full_mapping(text, len, index,
@@ -512,7 +532,7 @@ GUNI_Result guni_case_fold(const uint32_t * text, size_t len, bool turkic,
  * the string entry point below keeps it on the stack for short text and
  * refuses longer text rather than allocating behind the caller's back.
  */
-static void mark_title_starts(const uint32_t * text, size_t len,
+void guni_case_title_starts(const uint32_t * text, size_t len,
     unsigned char * starts) {
   memset(starts, 0, len);
   GUNI_BreakOptions options;
@@ -558,163 +578,9 @@ GUNI_Result guni_to_title(const uint32_t * text, size_t len,
     return GUNI_ERR_LIMIT;
   }
   unsigned char starts[GUNI_TITLE_MAX_STACK];
-  mark_title_starts(text, len, starts);
+  guni_case_title_starts(text, len, starts);
   return map_string(text, len, GUNI_CASE_TITLE, false, tailoring, limits,
       starts, out, cap, out_len);
-}
-
-// --------------------------------------------------------------------------
-// UTF-8
-// --------------------------------------------------------------------------
-
-/** How much UTF-8 the string entry points decode at once. */
-#define GUNI_CASE_CHUNK 512
-
-/**
- * The UTF-8 entry points decode into a fixed buffer, map, and encode.
- *
- * Chunked at **word boundaries** rather than anywhere, because the conditions
- * look at the characters around the one being mapped and title-casing looks at
- * whole words: a chunk that split a word would lower-case a letter that should
- * have been title-cased, and one that split at a case-ignorable character
- * could get Final_Sigma wrong. A run longer than the buffer with no word
- * boundary in it is refused.
- */
-static GUNI_Result map_utf8(const char * text, size_t len, GUNI_Invalid policy,
-    int column, bool turkic, GUNI_CaseTailoring tailoring,
-    const GUNI_Limits * limits, char * out, size_t cap, size_t * out_len) {
-  if (out_len == NULL || (out == NULL && cap != 0) || (text == NULL && len != 0)) {
-    return GUNI_ERR_INVALID;
-  }
-  *out_len = 0;
-  GUNI_Limits storage;
-  const GUNI_Limits * active = effective_limits(limits, &storage);
-  if (len > active->max_text_bytes) {
-    return GUNI_ERR_LIMIT;
-  }
-
-  GUNI_BreakOptions words;
-  memset(&words, 0, sizeof(words));
-  words.kind = GUNI_BREAK_WORD;
-
-  uint32_t chunk[GUNI_CASE_CHUNK];
-  uint32_t mapped[GUNI_CASE_CHUNK * GUNI_CASE_MAX_EXPANSION];
-  unsigned char starts[GUNI_CASE_CHUNK];
-  size_t offset = 0;
-  size_t written = 0;
-  bool overflow = false;
-
-  while (offset < len) {
-    /* Fill a chunk, remembering the last word boundary it contained. */
-    size_t count = 0;
-    size_t scan = offset;
-    size_t boundary_count = 0;
-    size_t boundary_offset = offset;
-    while (scan < len && count < GUNI_CASE_CHUNK) {
-      uint32_t cp = 0;
-      bool valid = false;
-      size_t used = guni_utf8_decode(text + scan, len - scan, &cp, &valid);
-      if (!valid) {
-        if (policy == GUNI_INVALID_REFUSE) {
-          return GUNI_ERR_INVALID;
-        }
-        if (policy == GUNI_INVALID_SKIP) {
-          scan += used;
-          continue;
-        }
-        cp = GUNI_REPLACEMENT_CHARACTER;
-      }
-      if (count != 0 && guni_break_at(&words, text, len, scan)) {
-        boundary_count = count;
-        boundary_offset = scan;
-      }
-      chunk[count++] = cp;
-      scan += used;
-    }
-    size_t take = count;
-    size_t next = scan;
-    if (scan < len) {
-      if (boundary_count == 0) {
-        /* A single word longer than the buffer. Refused rather than split:
-         * splitting it would change the answer, which is worse. */
-        return GUNI_ERR_LIMIT;
-      }
-      take = boundary_count;
-      next = boundary_offset;
-    }
-    if (take == 0) {
-      break; /* every remaining byte was skipped */
-    }
-
-    size_t produced = 0;
-    GUNI_Result result;
-    if (column == GUNI_CASE_TITLE) {
-      mark_title_starts(chunk, take, starts);
-      result = map_string(chunk, take, column, false, tailoring, limits, starts,
-          mapped, sizeof(mapped) / sizeof(*mapped), &produced);
-    }
-    else {
-      result = map_string(chunk, take, column, turkic, tailoring, limits, NULL,
-          mapped, sizeof(mapped) / sizeof(*mapped), &produced);
-    }
-    if (result != GUNI_OK) {
-      /* Unreachable: the chunk is at most GUNI_CASE_CHUNK characters and the
-       * buffer holds that times the expansion bound, so map_string() cannot
-       * overflow it. Here because the two constants are independent. */
-      return result;
-    }
-    for (size_t index = 0; index < produced; ++index) {
-      char bytes[GUNI_UTF8_MAX_LENGTH];
-      size_t used = guni_utf8_encode(mapped[index], bytes);
-      if (used == 0) {
-        /* Unreachable: every codepoint a case mapping produces is encodable.
-         * Here so that a table that ever said otherwise could not write a
-         * zero-length character into the output. */
-        used = guni_utf8_encode(GUNI_REPLACEMENT_CHARACTER, bytes);
-      }
-      if (written + used <= cap) {
-        memcpy(out + written, bytes, used);
-      }
-      else {
-        overflow = true;
-      }
-      written += used;
-    }
-    if (next <= offset) {
-      return GUNI_ERR_INTERNAL; /* no progress would loop forever */
-    }
-    offset = next;
-  }
-  *out_len = written;
-  return overflow ? GUNI_ERR_LIMIT : GUNI_OK;
-}
-
-GUNI_Result guni_to_upper_utf8(const char * text, size_t len,
-    GUNI_Invalid policy, GUNI_CaseTailoring tailoring,
-    const GUNI_Limits * limits, char * out, size_t cap, size_t * out_len) {
-  return map_utf8(text, len, policy, GUNI_CASE_UPPER, false, tailoring, limits,
-      out, cap, out_len);
-}
-
-GUNI_Result guni_to_lower_utf8(const char * text, size_t len,
-    GUNI_Invalid policy, GUNI_CaseTailoring tailoring,
-    const GUNI_Limits * limits, char * out, size_t cap, size_t * out_len) {
-  return map_utf8(text, len, policy, GUNI_CASE_LOWER, false, tailoring, limits,
-      out, cap, out_len);
-}
-
-GUNI_Result guni_to_title_utf8(const char * text, size_t len,
-    GUNI_Invalid policy, GUNI_CaseTailoring tailoring,
-    const GUNI_Limits * limits, char * out, size_t cap, size_t * out_len) {
-  return map_utf8(text, len, policy, GUNI_CASE_TITLE, false, tailoring, limits,
-      out, cap, out_len);
-}
-
-GUNI_Result guni_case_fold_utf8(const char * text, size_t len,
-    GUNI_Invalid policy, bool turkic, const GUNI_Limits * limits, char * out,
-    size_t cap, size_t * out_len) {
-  return map_utf8(text, len, policy, -1, turkic, GUNI_LANG_NONE, limits, out,
-      cap, out_len);
 }
 
 // --------------------------------------------------------------------------
@@ -743,7 +609,7 @@ static bool fold_next(FoldCursor * cursor, uint32_t * out) {
     if (cursor->position >= cursor->length) {
       return false;
     }
-    cursor->held = fold_mapping(cursor->text[cursor->position], cursor->turkic,
+    cursor->held = guni_case_fold_one(cursor->text[cursor->position], cursor->turkic,
         cursor->buffer);
     cursor->taken = 0;
     ++cursor->position;
@@ -803,7 +669,7 @@ bool guni_case_folded_equal_utf8(const char * left, size_t left_len,
         return false;
       }
       left_at += used;
-      left_held = fold_mapping(cp, turkic, left_buffer);
+      left_held = guni_case_fold_one(cp, turkic, left_buffer);
       left_taken = 0;
     }
     while (right_taken >= right_held) {
@@ -818,7 +684,7 @@ bool guni_case_folded_equal_utf8(const char * left, size_t left_len,
         return false;
       }
       right_at += used;
-      right_held = fold_mapping(cp, turkic, right_buffer);
+      right_held = guni_case_fold_one(cp, turkic, right_buffer);
       right_taken = 0;
     }
     bool have_left = left_taken < left_held;

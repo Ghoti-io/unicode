@@ -401,3 +401,33 @@ bool guni_utf8_iter_next(GUNI_Utf8Iter * iter, uint32_t * cp_out,
   }
   return false;
 }
+
+size_t guni_utf16_decode(const uint16_t * text, size_t len, uint32_t * cp_out) {
+  if (len == 0) {
+    return 0;
+  }
+  uint32_t first = text[0];
+  if (first >= 0xD800u && first <= 0xDBFFu && len > 1) {
+    uint32_t second = text[1];
+    if (second >= 0xDC00u && second <= 0xDFFFu) {
+      *cp_out = 0x10000u + ((first - 0xD800u) << 10) + (second - 0xDC00u);
+      return 2;
+    }
+  }
+  *cp_out = first;
+  return 1;
+}
+
+size_t guni_utf16_encode(uint32_t cp, uint16_t * out) {
+  if (cp > GUNI_MAX_CODEPOINT) {
+    return 0;
+  }
+  if (cp < 0x10000u) {
+    out[0] = (uint16_t)cp;
+    return 1;
+  }
+  cp -= 0x10000u;
+  out[0] = (uint16_t)(0xD800u + (cp >> 10));
+  out[1] = (uint16_t)(0xDC00u + (cp & 0x3FFu));
+  return 2;
+}

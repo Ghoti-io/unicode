@@ -30,7 +30,7 @@ and that no future library here has to write again. Each word is a mechanism:
 | **Correct** | Every table is generated from the Unicode Character Database at a pinned version, never typed (§5). Every algorithm is one the Standard specifies in a numbered annex and publishes a conformance file for, and that file is the gate (§12). Every property answer is checked **exhaustively** - all 1,114,112 codepoints - against a second source, not sampled (§12.1). |
 | **Cross-platform** | The library touches no operating-system API, reads no locale, opens no file. It is pure functions over integers and bytes and behaves identically everywhere by construction. |
 | **Dependency-free** | The only link dependency is `cutil`, for the allocator vtable, checked size arithmetic, and UTF-8/UTF-16 conversion. ICU is an *oracle* in the tests and is never linked (§12). CLDR is not shipped, not fetched, not read (§2 M6, §9). |
-| **Enterprise-ready** | No global state, no `setlocale`, no environment read (§3.6). Every function is reentrant over immutable `const` tables (§13.3). The data that answered a question is queryable - `guni_ucd_version()` - because "which Unicode version classified this string" is an audit question (§5.4). Symbols are namespaced per `CONVENTIONS.md` §4, so two versions can be loaded in one process. |
+| **Enterprise-ready** | No global state, no `setlocale`, no environment read (§3.6). Every function is reentrant over immutable `const` tables (§13.3). The data that answered a question is queryable - `guni_ucd_version()` - because "which Unicode version classified this string" is an audit question (§5.4). Every exported symbol carries the version namespace (`namespace.h`), so two versions can be loaded in one process. |
 | **Useful** | Three consumers exist today and their exact needs are enumerated in §11, with a fourth (`font`) designed against it. Both call shapes each consumer uses - set-oriented for a regex compiler, point-oriented for a shaper - come from one generator and are proven to agree (§4.2). |
 | **Reusable** | The generator is the asset, not any particular table. Adding a property is a change to `tools/ucd/gen_tables.py` and nothing else (§5.3). That is the mechanism behind "no future library does this again". |
 
@@ -124,15 +124,25 @@ IDNA2008 and UTS #46 stay in `text` for now (§15.3).
 
 ## 4. The API contract
 
-### 4.1 UTF-8 first, codepoints second, UTF-16 never
+### 4.1 UTF-8 first, codepoints second, UTF-16 where a caller holds it
 
 Every algorithm has a UTF-8 entry point that takes `const char *, size_t` and
 reports positions as **byte offsets** into that buffer, and a codepoint entry
 point that takes `const uint32_t *, size_t` and reports indices. `regex`'s
 existing break API is already the first shape and `text`'s NFC is already the
-second; both are kept. There is no UTF-16 entry point: `cutil`'s `utf.h`
-converts, and a caller holding UTF-16 converts once at the edge rather than
-this library carrying a third copy of every function.
+second; both are kept.
+
+**Normalisation and case mapping also take UTF-16.** Converting at the edge
+was the first answer, and it cannot serve a caller whose strings are any
+sequence of code units, which is what a String is in ECMA-262: a surrogate
+that is not half of a pair has no UTF-8 spelling, `cutil`'s conversion rejects
+it, and replacing it changes the text. So these two families read UTF-16 the
+way ECMA-262's `CodePointAt` does: a pair is one codepoint, and a lone
+surrogate is a codepoint of its own. It has combining class 0, no
+decomposition, no case mapping, and is neither cased nor case-ignorable, so it
+passes through unchanged and nothing reorders, composes or takes context
+across it. There is no invalid input and so no policy argument. No other
+module has a UTF-16 form.
 
 Byte offsets are the natural currency of a layout engine's cluster map (a
 character range in the source string maps to glyphs) and of a regex engine's
@@ -245,7 +255,7 @@ handler or a JIT's runtime, should either ever want it.
 
 ### 4.6 Results
 
-`GUNI_Result` is the fixed vocabulary of `CONVENTIONS.md` §5 - `OK`, `ERR_INVALID`,
+`GUNI_Result` is the fixed vocabulary shared by the Ghoti.io libraries - `OK`, `ERR_INVALID`,
 `ERR_LIMIT`, `ERR_OOM`, `ERR_INTERNAL`, `ERR_UNSUPPORTED` - with no additions.
 `ERR_IO`, `ERR_FORMAT` and `ERR_CORRUPT` are in the enum for uniformity and
 nothing here returns them: the library reads no file and parses no format. A
@@ -604,11 +614,38 @@ from "no mapping" claims that "a" upper-cases to nothing), and an explicit
 mapping equal to the codepoint is the identity - U+01C5's titlecase field names
 itself, and the library cannot report that as anything but "no mapping".
 
+**Encoded text is mapped by one resumable core.** It reads the text once,
+keeps what the backward-looking conditions need - whether the last character
+that was not case-ignorable was cased, and what the last character of class 0
+or 230 was - and looks ahead with a scan that can stop anywhere. The UTF-16
+functions, the UTF-8 functions and `GUNI_CaseStream` are that core. The
+codepoint functions are written separately, answering each condition by
+looking about the text, and the tests hold the two against each other. No
+encoded mapping has a window: the UTF-8 ones used to work a 512-character
+chunk at a time, which refused a longer word and lost `Final_Sigma`'s context
+at the cut.
+
+### 8.1 A bounded amount of work at a time
+
+A mapping of a long string is as long a call as the string, and a caller that
+has to stay interruptible cannot make it. `guni_case_stream_step()` does about
+as much as it is asked to - at most `GUNI_STREAM_MAX_OVERRUN` past its budget,
+in units of code units read - and returns. The stream is a small struct of
+indices with no pointer in it, so the text may move between steps, and there
+is nothing to free. A callback that could only say "stop" would have served
+termination and not pausing, so the shape is a resumable one.
+
+The total work is at most twice the length: the look-ahead scans do not
+overlap, since each ends at the next starter or the next character that is not
+case-ignorable, and every character that asks for one is both.
+
 Title-casing is the one case function that depends on another module:
 `guni_to_title()` needs UAX #29's word boundaries, from `break.h`, because
 UAX #21 defines it as the first cased character of each word. It is also the
 one with a working-state bound, one byte per character, and it refuses text
-longer than that rather than allocating behind the caller's back.
+longer than that rather than allocating behind the caller's back. It has no
+UTF-16 or resumable form; `guni_to_title_utf8()` finds words a 512-character
+chunk at a time and refuses a single word longer than that.
 
 ---
 
@@ -1006,7 +1043,7 @@ was), `fuzz_break.cpp` (every kind and tailoring; the property that
 boundaries are monotone and that the point query agrees with the iterator),
 `fuzz_bidi.cpp` (every direction; the property that levels are within range
 and reordering is a permutation), `fuzz_case.cpp`. Under ASan and UBSan, with
-the limits driven by the options byte per `CONVENTIONS.md` §7.
+the limits driven by the options byte, so that one corpus exercises all of them.
 
 ### 12.6 Properties
 
@@ -1026,7 +1063,7 @@ Beyond the vectors, invariants checked over random input:
 
 ```
 include/ghoti.io/unicode/
-  macros.h  libver.h  libver_gen.h  namespace.h  allocator.h     (CONVENTIONS §4)
+  macros.h  libver.h  libver_gen.h  namespace.h  allocator.h
   enums.h       every enumerated property value  GENERATED, COMMITTED
   core.h        GUNI_Result, GUNI_Limits, GUNI_Error, version
   utf.h         decode/encode, GUNI_Invalid
@@ -1079,7 +1116,7 @@ nothing and take no allocator. Normalisation, full case mapping and bidi
 write to caller buffers (§4.5). The one place an allocator appears is the
 `_with_allocator` variant of the bidi resolver for paragraphs longer than a
 caller wants on the stack, and it uses `GUNI_Allocator`, a typedef of
-`GCU_Allocator` per `CONVENTIONS.md` §5.
+`GCU_Allocator`.
 
 ### 13.2 Limits
 
@@ -1184,8 +1221,6 @@ author and answered on 2026-09-24; the rest stand as recommended.
   UAX #44, Unicode Character Database. UTS #39, Unicode Security Mechanisms
   (script runs). UTS #51, Unicode Emoji.
 - Unicode License v3, for the data and conformance files.
-- `CONVENTIONS.md` §4 (namespacing), §5 (the API contract), §7 (tests), §12
-  (the checklist for a new library).
 - `libs/chron/documentation/design.md` §3.7 (zero refuses), §8.5 (providers),
   §8.6 (output contract), §12.3 (gates observed to fail), §14 (no CLDR).
 - `libs/regex/src/unicode/` and `tools/unicode/`, the code that moves.

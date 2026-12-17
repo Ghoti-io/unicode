@@ -467,11 +467,10 @@ TEST(Case, FinalSigmaLooksThroughIgnorablesBothWays) {
 }
 
 TEST(Case, TheChunkedUtf8PathHandlesTextLongerThanItsWindow) {
-  /* The UTF-8 entry points decode into a 512-character window and chunk at
-   * word boundaries, because the conditions look at the characters around the
-   * one being mapped. Longer text exercises the resume, and a single word
-   * longer than the window is refused rather than split - splitting it would
-   * change the answer. */
+  /* The mappings carry their context with them and have no window; title
+   * finds words a 512-character chunk at a time, so a single word longer than
+   * that is refused rather than split - splitting it would change the
+   * answer. */
   std::string words;
   for (int index = 0; index < 400; ++index) {
     words += "ab ";
@@ -492,7 +491,12 @@ TEST(Case, TheChunkedUtf8PathHandlesTextLongerThanItsWindow) {
       std::string(out.data(), written));
 
   std::string one_word(600, 'a');
-  EXPECT_EQ(guni_to_upper_utf8(one_word.data(), one_word.size(),
+  ASSERT_EQ(guni_to_upper_utf8(one_word.data(), one_word.size(),
+                GUNI_INVALID_REFUSE, GUNI_LANG_NONE, nullptr, out.data(),
+                out.size(), &written),
+      GUNI_OK);
+  EXPECT_EQ(std::string(out.data(), written), std::string(600, 'A'));
+  EXPECT_EQ(guni_to_title_utf8(one_word.data(), one_word.size(),
                 GUNI_INVALID_REFUSE, GUNI_LANG_NONE, nullptr, out.data(),
                 out.size(), &written),
       GUNI_ERR_LIMIT)
@@ -582,6 +586,40 @@ TEST(Case, MoreErrorPaths) {
       << "an ill-formed byte on the left";
   EXPECT_FALSE(guni_case_folded_equal_utf8("a", 1, "a\xFF", 2, false))
       << "and on the right";
+}
+
+/* The mappings used to be computed a 512-character chunk at a time, cut at
+ * word boundaries, and a condition could not see past the cut. There is a word
+ * boundary between the two full stops of "A..", and both are case-ignorable,
+ * so the sigma after them is final - wherever the 512th character falls. */
+TEST(Case, FinalSigmaSeesAcrossAnyDistance) {
+  for (size_t pad = 500; pad < 520; ++pad) {
+    const std::string text =
+        std::string(pad, ' ') + "A..\xCE\xA3" + std::string(40, ' ');
+    const std::string expected =
+        std::string(pad, ' ') + "a..\xCF\x82" + std::string(40, ' ');
+    std::vector<char> out(text.size() + 8);
+    size_t written = 0;
+    ASSERT_EQ(guni_to_lower_utf8(text.data(), text.size(), GUNI_INVALID_REFUSE,
+                  GUNI_LANG_NONE, nullptr, out.data(), out.size(), &written),
+        GUNI_OK);
+    ASSERT_EQ(std::string(out.data(), written), expected) << "pad " << pad;
+    /* Title-casing still finds its words a chunk at a time, and here it is
+     * the look ahead that has to cross: a cased letter follows the sigma two
+     * ignorable full stops and a word boundary later, so it is not final. */
+    /* The padding is short words: a run of spaces is one word, and too long
+     * a word is refused. */
+    std::string lead;
+    while (lead.size() < pad) {
+      lead += lead.size() % 2 ? ' ' : '1';
+    }
+    const std::string more = lead + "A\xCE\xA3..b";
+    const std::string titled = lead + "A\xCF\x83..B";
+    ASSERT_EQ(guni_to_title_utf8(more.data(), more.size(), GUNI_INVALID_REFUSE,
+                  GUNI_LANG_NONE, nullptr, out.data(), out.size(), &written),
+        GUNI_OK);
+    ASSERT_EQ(std::string(out.data(), written), titled) << "title, pad " << pad;
+  }
 }
 
 } // namespace

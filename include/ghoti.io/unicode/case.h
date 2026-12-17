@@ -234,6 +234,121 @@ GUNI_API bool guni_case_folded_equal(const uint32_t * left, size_t left_len,
 GUNI_API bool guni_case_folded_equal_utf8(const char * left, size_t left_len,
     const char * right, size_t right_len, bool turkic);
 
+// --------------------------------------------------------------------------
+// UTF-16
+//
+// The text is any sequence of code units, read as guni_utf16_decode() reads
+// it. A surrogate that is not half of a pair has no case, is not cased and is
+// not case-ignorable, so it passes through unchanged and ends whatever context
+// a condition was looking for.
+// --------------------------------------------------------------------------
+
+/**
+ * @brief Upper-case a whole UTF-16 string.
+ *
+ * Lengths are in code units. The output contract is that of guni_to_upper():
+ * ask with a @p cap of 0, and the length reported is exact. There is no
+ * per-word or per-chunk limit on the text.
+ *
+ * @return GUNI_OK, GUNI_ERR_INVALID, or GUNI_ERR_LIMIT when @p cap is too
+ *         small (@p out_len then has the requirement) or the text is longer
+ *         than `max_text_bytes`, counted as two bytes a code unit (@p out_len
+ *         is then 0).
+ */
+GUNI_API GUNI_Result guni_to_upper_utf16(const uint16_t * text, size_t len,
+    GUNI_CaseTailoring tailoring, const GUNI_Limits * limits, uint16_t * out,
+    size_t cap, size_t * out_len);
+
+/// @brief Lower-case a whole UTF-16 string.
+GUNI_API GUNI_Result guni_to_lower_utf16(const uint16_t * text, size_t len,
+    GUNI_CaseTailoring tailoring, const GUNI_Limits * limits, uint16_t * out,
+    size_t cap, size_t * out_len);
+
+/// @brief Case-fold a whole UTF-16 string, as guni_case_fold() does.
+GUNI_API GUNI_Result guni_case_fold_utf16(const uint16_t * text, size_t len,
+    bool turkic, const GUNI_Limits * limits, uint16_t * out, size_t cap,
+    size_t * out_len);
+
+/// @brief guni_case_folded_equal() over UTF-16. A lone surrogate matches the
+/// same lone surrogate.
+GUNI_API bool guni_case_folded_equal_utf16(const uint16_t * left,
+    size_t left_len, const uint16_t * right, size_t right_len, bool turkic);
+
+// --------------------------------------------------------------------------
+// A bounded amount of work at a time
+// --------------------------------------------------------------------------
+
+/// Which mapping a GUNI_CaseStream applies.
+typedef enum {
+  GUNI_CASE_OP_UPPER = 0,   ///< guni_to_upper_utf16().
+  GUNI_CASE_OP_LOWER,       ///< guni_to_lower_utf16().
+  GUNI_CASE_OP_FOLD,        ///< guni_case_fold_utf16().
+  GUNI_CASE_OP_FOLD_TURKIC, ///< The same, with the Turkic foldings.
+  GUNI_CASE_OP_COUNT
+} GUNI_CaseOp;
+
+/// The smallest output buffer guni_case_stream_step() accepts, in code units:
+/// room for the longest mapping of one character.
+#define GUNI_CASE_STREAM_MIN_CAP 6
+
+/**
+ * @brief A case mapping of one UTF-16 string, in progress.
+ *
+ * The caller owns it. It holds no pointer, so it may be copied or moved, and
+ * the text may be at a different address at each step; there is nothing to
+ * free. Read `done` and `work`; the other members are the library's.
+ */
+typedef struct {
+  bool done;     ///< Set by a step that has finished the text.
+  size_t work;   ///< What the last step did, in code units read.
+  size_t length;     ///< Private: the text's length in code units.
+  size_t position;   ///< Private: the next code unit to map.
+  size_t ahead;      ///< Private: the next code unit a look ahead reads.
+  uint8_t op;        ///< Private.
+  uint8_t tailoring; ///< Private.
+  uint8_t condition; ///< Private.
+  uint8_t ahead_state; ///< Private.
+  uint8_t relevant;    ///< Private.
+  bool answer;         ///< Private.
+  bool after_cased;    ///< Private.
+} GUNI_CaseStream;
+
+/**
+ * @brief Begin mapping a string of @p len code units.
+ *
+ * @return GUNI_OK, GUNI_ERR_INVALID, or GUNI_ERR_LIMIT when the text is longer
+ *         than `max_text_bytes`, counted as two bytes a code unit.
+ */
+GUNI_API GUNI_Result guni_case_stream_init(GUNI_CaseStream * stream,
+    GUNI_CaseOp op, GUNI_CaseTailoring tailoring, size_t len,
+    const GUNI_Limits * limits);
+
+/**
+ * @brief Do a bounded amount more.
+ *
+ * Call until `stream->done`, appending what each call writes. The outputs
+ * joined together are exactly what the whole-string function gives, whatever
+ * budgets and capacities are used.
+ *
+ * One unit of work is one code unit read. A step reads the text it maps, and
+ * a character whose mapping depends on what follows it is looked ahead for,
+ * which is charged too; over a whole string the total is at most twice the
+ * length. A step does no more than
+ * `max_work + GUNI_STREAM_MAX_OVERRUN`, and always makes progress.
+ *
+ * @param stream From guni_case_stream_init().
+ * @param text The same code units at every step, `len` of them.
+ * @param max_work The budget, at least 1.
+ * @param out Receives this step's output.
+ * @param cap How many code units @p out holds: at least
+ *        GUNI_CASE_STREAM_MIN_CAP. A step stops early when it is full.
+ * @param out_len Receives how many were written.
+ * @return GUNI_OK or GUNI_ERR_INVALID.
+ */
+GUNI_API GUNI_Result guni_case_stream_step(GUNI_CaseStream * stream,
+    const uint16_t * text, size_t max_work, uint16_t * out, size_t cap,
+    size_t * out_len);
+
 #ifdef __cplusplus
 }
 #endif

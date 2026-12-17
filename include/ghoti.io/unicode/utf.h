@@ -50,6 +50,9 @@ extern "C" {
 /// The most bytes one codepoint takes in UTF-8.
 #define GUNI_UTF8_MAX_LENGTH 4
 
+/// The most UTF-16 code units one codepoint takes.
+#define GUNI_UTF16_MAX_LENGTH 2
+
 /// U+FFFD REPLACEMENT CHARACTER, what GUNI_INVALID_REPLACE substitutes.
 #define GUNI_REPLACEMENT_CHARACTER UINT32_C(0xFFFD)
 
@@ -249,6 +252,36 @@ GUNI_API void guni_utf8_iter_init(GUNI_Utf8Iter * iter, const char * text,
  */
 GUNI_API bool guni_utf8_iter_next(GUNI_Utf8Iter * iter, uint32_t * cp_out,
     size_t * offset_out, GUNI_Result * result_out);
+
+/**
+ * @brief Decode one codepoint of UTF-16.
+ *
+ * Any sequence of code units can be decoded, and there is no invalid input:
+ * a surrogate that is not half of a pair is a codepoint of its own, with its
+ * own value, which is how ECMA-262's CodePointAt reads a String. Every UTF-16
+ * entry point in this library reads its text this way, so a lone surrogate
+ * passes through normalisation and case mapping unchanged.
+ *
+ * @param text The code units.
+ * @param len How many are available.
+ * @param cp_out Receives the codepoint. Untouched when @p len is 0.
+ * @return The code units consumed: 2 for a surrogate pair, 1 otherwise, and 0
+ *        when @p len is 0.
+ */
+GUNI_API size_t guni_utf16_decode(const uint16_t * text, size_t len,
+    uint32_t * cp_out);
+
+/**
+ * @brief Encode one codepoint as UTF-16.
+ *
+ * A surrogate codepoint is written as the one code unit it is, so that what
+ * guni_utf16_decode() reads can always be written back.
+ *
+ * @param cp The codepoint.
+ * @param out Receives up to GUNI_UTF16_MAX_LENGTH code units.
+ * @return The code units written, or 0 when @p cp is above 0x10FFFF.
+ */
+GUNI_API size_t guni_utf16_encode(uint32_t cp, uint16_t * out);
 
 #ifdef __cplusplus
 }

@@ -40,6 +40,12 @@ extern "C" {
 /// The largest codepoint the Unicode Standard defines.
 #define GUNI_MAX_CODEPOINT UINT32_C(0x10FFFF)
 
+/**
+ * How far past its budget one step of a resumable operation may go, in units
+ * of work (see guni_case_stream_step()).
+ */
+#define GUNI_STREAM_MAX_OVERRUN 256
+
 /// One past it: the size of the codepoint space, 1,114,112.
 #define GUNI_CODEPOINT_COUNT UINT32_C(0x110000)
 
