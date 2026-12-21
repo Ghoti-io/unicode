@@ -126,9 +126,9 @@ int collate_utf8(const GUNI_Collator & collator, const Codepoints & a,
 const Codepoints & alphabet() {
   static const Codepoints pool = {' ', '_', '-', 0x2010, '+', '$', '0', '0',
       '1', '2', '9', 0x660, 0x661, 'a', 'a', 'A', 'b', 'c', 'C', 'd', 'e',
-      'h', 'H', 'k', 'l', 'o', 'o', 'O', 's', 't', 'w', 'x', 'z', 0xE6, 0xE4,
-      0xF6, 0xE9, 0x1ECD, 0x3B1, 0x3B2, 0x391, 0x3042, 0x3042, 0x3044, 0x30A2,
-      0x30FC, 0x30FC, 0x300, 0x301, 0x301, 0x308, 0x308, 0x323, 0x323, 0x327,
+      'h', 'H', 'k', 'l', 'o', 'o', 'O', 's', 't', 'u', 'v', 'w', 'x', 'z', 1,
+      0xE6, 0xE4, 0xF6, 0xE9, 0x1ECD, 0x3B1, 0x3B2, 0x391, 0x3042, 0x3042, 0x3044, 0x3046,
+      0x30A2, 0x30FC, 0x30FC, 0x300, 0x301, 0x301, 0x308, 0x308, 0x323, 0x323, 0x327,
       0x327, 0x334, 0x20DD, 0x344, 0, 0x200B, 0x34F, 0x4E10, 0x4E10, 0x9FFF,
       0xAC00, 0xAC01, 0x378, 0xFFFE, 0xFFFF, 0xFFFD, 0x1F600, 0x10FFFF};
   return pool;
@@ -325,6 +325,12 @@ TEST(Collation, OrdersWrittenByHand) {
               {'a', 0x3042}, 1},
           {"the longest prefix", WITH(o.strength = GUNI_COLLATION_PRIMARY),
               {'k', 0x3042, 0x30FC}, {'k', 0x3042, 0x3044}, 0},
+          {"a shorter prefix when the longer has no match", WITH(),
+              {'a', 'b', 'v'}, {'a', 'b', 'c'}, -1},
+          {"and the longer when it has", WITH(), {'a', 'b', 'v', 'w'},
+              {'a', 'b', 'v', 'x'}, -1},
+          {"a mark that is gone is no prefix", WITH(),
+              {'o', 0x327, 0x308, 'u'}, {'o', 0x327, 0x308, 'c'}, 1},
           {"digits one by one", WITH(), {'a', '1', '0'}, {'a', '9'}, -1},
           {"digits together", WITH(o.numeric = true), {'a', '1', '0'},
               {'a', '9'}, 1},
@@ -422,7 +428,23 @@ TEST(Collation, ANumberOfAnyLengthIsANumber) {
       EXPECT_EQ(collate(collator, zeros, text), 0) << length;
       previous = text;
     }
+    /* One digit more is more, whatever the digits are. */
+    if (length > 1) {
+      Codepoints power(length, '0');
+      power[0] = '1';
+      EXPECT_EQ(collate(collator, Codepoints(length - 1, '9'), power), -1)
+          << length;
+    }
   }
+}
+
+TEST(Collation, AnImplicitWeightIsWhereTheTableSays) {
+  /* U+2FD5 is given a weight between those of U+4E01 and U+4E02. */
+  GUNI_Collator collator;
+  ASSERT_EQ(
+      guni_collator_init(&collator, &root_table().table, nullptr), GUNI_OK);
+  EXPECT_EQ(collate(collator, {0x4E01}, {0x2FD5}), -1);
+  EXPECT_EQ(collate(collator, {0x4E02}, {0x2FD5}), 1);
 }
 
 TEST(Collation, ATailoringChangesWhatItNames) {
@@ -439,7 +461,7 @@ TEST(Collation, ATailoringChangesWhatItNames) {
       GUNI_OK);
   std::mt19937 random(5);
   const std::set<uint32_t> named = {'a', 'w', 'c', 'd', 'x', 'l', 0xE4, 0xE6,
-      0x3044};
+      0x3044, 0x3046};
   unsigned compared = 0;
   for (unsigned round = 0; round < 20000; ++round) {
     Codepoints a = random_text(random, 5, false);
@@ -479,7 +501,11 @@ TEST(Collation, ATableGivesItsOwnSettings) {
       GUNI_OK);
   EXPECT_EQ(collate(collator, {'A'}, {'a'}), -1);     /* Upper first. */
   EXPECT_EQ(collate(collator, {0x3B1}, {'a'}), -1);   /* Greek first. */
-  EXPECT_EQ(collate(collator, {0x3044}, {0x3044, 0}), 0);
+  EXPECT_EQ(collate(collator, {0x3046}, {0x3044}), -1); /* <<<< */
+  options.strength = GUNI_COLLATION_TERTIARY;
+  ASSERT_EQ(guni_collator_init(&collator, &tailored_table().table, &options),
+      GUNI_OK);
+  EXPECT_EQ(collate(collator, {0x3046}, {0x3044}), 0);
   ASSERT_EQ(guni_collation_table_options(&root_table().table, &options),
       GUNI_OK);
   GUNI_CollationOptions plain;
@@ -692,6 +718,53 @@ TEST(Collation, LongRunsOfMarksAreTheSame) {
     ASSERT_EQ(collate(collator, a, b), expected) << show(a) << "\n" << show(b);
     ASSERT_EQ(collate_stream(collator, a, b, random), expected)
         << show(a) << "\n" << show(b);
+  }
+}
+
+TEST(Collation, LongTextsAreTheSame) {
+  /* Longer than what is held at once, with contexts everywhere in them. */
+  std::mt19937 random(12);
+  GUNI_CollationOptions options;
+  guni_collation_options_default(&options);
+  options.strength = GUNI_COLLATION_QUATERNARY;
+  options.numeric = true;
+  for (bool tailored : {false, true}) {
+    GUNI_Collator collator;
+    ASSERT_EQ(guni_collator_init(&collator,
+                  tailored ? &tailored_table().table : &root_table().table,
+                  &options),
+        GUNI_OK);
+    Reference reference(root_mappings(),
+        tailored ? &tailored_mappings() : nullptr, options);
+    for (unsigned round = 0; round < 400; ++round) {
+      Codepoints a = random_text(random, 500, true);
+      Codepoints b = a;
+      if (!b.empty()) {
+        /* Early in one and undone late, so that both are read far. */
+        b[0] = b[0] == 'a' ? 'A' : b[0];
+        b[random() % b.size()] = alphabet()[random() % alphabet().size()];
+        b = utf16test::decode(utf16test::encode(b));
+      }
+      int expected = reference.compare(a, b);
+      ASSERT_EQ(collate(collator, a, b), expected) << show(a) << "\n" << show(b);
+      ASSERT_EQ(collate_stream(collator, a, b, random), expected)
+          << show(a) << "\n" << show(b);
+    }
+  }
+  /* A prefix on each side of where the window moves. */
+  GUNI_Collator collator;
+  ASSERT_EQ(guni_collator_init(&collator, &root_table().table, &options),
+      GUNI_OK);
+  for (size_t before = 0; before < 200; ++before) {
+    Codepoints a(before + 1, 'q');
+    a[0] = 'Q';
+    Codepoints b(before + 1, 'q');
+    a.insert(a.end(), {'k', 0x3042, 0x30FC});
+    b.insert(b.end(), {'k', 0x3042, 0x3044});
+    options.strength = GUNI_COLLATION_PRIMARY;
+    ASSERT_EQ(guni_collator_init(&collator, &root_table().table, &options),
+        GUNI_OK);
+    ASSERT_EQ(collate(collator, a, b), 0) << before;
   }
 }
 

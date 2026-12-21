@@ -695,6 +695,7 @@ inline Mappings small_root() {
       {GUNI_COLLATION_SCRIPT('H', 'a', 'n', 'i'), 0x40000, 0xC0000000},
       {GUNI_COLLATION_GROUP_OTHERS, 0xC0000000, 0xF0000000}};
   root.numeric_primary = 0x5000;
+  root.add({0x2FD5}, {ce(0xA0000060)});
   root.add({' '}, {ce(0x1100)});
   root.add({'_'}, {ce(0x2100)});
   root.add({'-'}, {ce(0x2200)});
@@ -722,6 +723,11 @@ inline Mappings small_root() {
   root.add_after({0x3042}, {0x30FC}, {ce(0x31000, COMMON2, 0x1C0)});
   root.add_after({0x30A2}, {0x30FC}, {ce(0x31000, COMMON2, 0x1C0)});
   root.add_after({'k', 0x3042}, {0x30FC}, {ce(0x31100, COMMON2, 0x1C0)});
+  /* A prefix with only a contraction, over a shorter one, and a prefix that
+   * is U+0001. */
+  root.add_after({'a', 'b'}, {'v', 'w'}, {ce(0x9180)});
+  root.add_after({'b'}, {'v'}, {ce(0x91C0)});
+  root.add_after({1}, {'u'}, {ce(0x91E0)});
   /* A prefix and a contraction at once. */
   root.add_after({0x3042}, {0x30FC, 0x301}, {ce(0x31200)});
   root.add({0x300}, {ce(0, 0x4100)});
@@ -759,6 +765,7 @@ inline Mappings small_tailoring() {
   rules.add({'w'}, {ce(0xA500, 0x0900)});
   rules.add({'c'}, {ce(0x9200)}); /* And so no contraction "ch". */
   rules.add({0x3044}, {ce(0x31100, COMMON2, COMMON3, 0, 1)});
+  rules.add({0x3046}, {ce(0x31100)});
   rules.add({'d', 'z', 's'}, {ce(0x9380), ce(0xA200)});
   rules.add({'d'}, {ce(0x9300)});
   rules.add_after({'e'}, {'x'}, {ce(0x9480)});

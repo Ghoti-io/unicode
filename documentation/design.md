@@ -770,7 +770,7 @@ algorithm is here; the table is an argument. It is bytes in a documented
 format ([collation-table.md](collation-table.md)) and not a vtable, because a
 comparison looks up every character several times, because the whole of a table
 can then be checked once, and because a generator can be written from the
-document in any language. CLDR's root order is 0.6 MB that only a program that
+document in any language. CLDR's root order is 0.7 MB that only a program that
 sorts wants, which is M6 again.
 
 **The table is hostile input.** `guni_collation_table_open()` checks every
