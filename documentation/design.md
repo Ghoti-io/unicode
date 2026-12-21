@@ -68,7 +68,7 @@ five are this suite's own; the rest are the field's.
 | M3 | A UTF-16 API, so every UTF-8 program converts on the way in and out | ICU's `u_*` functions; `ctang`'s `u_strFromUTF8`/`u_strToUTF8` are half its ICU call sites | UTF-8 is the primary encoding; boundaries are byte offsets; a codepoint-array entry point stands beside it, and no UTF-16 API exists (§4.1) |
 | M4 | A conformance gate that skips when its data is absent, with no second gate | `regex`'s `test_break.cpp` skips without `third_party/ucd/`; defensible there because the Perl differential also exists, indefensible for a shared owner | The conformance files are committed; the gate cannot skip (§12.2) |
 | M5 | One consumer's call shape imposed on the next consumer | Would have been `font` looping a per-position query written for `regex` | Both shapes - point query and bulk iteration - are first-class and generated from one source (§4.2) |
-| M6 | Character data and locale data in one library, so linking one means shipping the other | ICU: 30 MB of data, most of it CLDR, needed by nobody who wanted a grapheme iterator | Unicode Character Database only. Locale tailorings arrive through provider vtables (§9), as `chron` §8.5 and `text`'s regex provider already do. `chron` §14 states the position: shipping CLDR is shipping ICU's problem |
+| M6 | Character data and locale data in one library, so linking one means shipping the other | ICU: 30 MB of data, most of it CLDR, needed by nobody who wanted a grapheme iterator | Unicode Character Database only. Locale tailorings arrive through provider vtables (§9) and collation tables as bytes (§9.4), as `chron` §8.5 and `text`'s regex provider already do. `chron` §14 states the position: shipping CLDR is shipping ICU's problem |
 | M7 | Global mutable state: a process-wide locale, a default converter, a static break iterator | `setlocale`, `LC_CTYPE`-dependent `iswalpha`, ICU's default locale | No globals. No function reads the environment. State an algorithm needs lives in a caller-owned struct (§3.6) |
 | M8 | Undefined behaviour on an out-of-range codepoint | `towupper(0x110000)`; table lookups indexed by unchecked input | Every function defines its answer for all of `uint32_t` (§4.4): the Standard's answer up to `0x10FFFF`, `GUNI_ERR_INVALID` or the identity above it, never a read past a table |
 | M9 | Normalisation output that can grow without a stated bound | Callers guessing `2 * len` and overflowing on `U+FDFA` (NFKD: 18 codepoints) | Expansion factors per form are documented and checked (§6.3); output is caller-buffer with required-length reporting, `chron` §8.6's contract |
@@ -114,6 +114,7 @@ behind a header and not woven through `char.h`.
 | `break.h` | segmentation | UAX #29 grapheme, word and sentence boundaries; UAX #14 line-break opportunities with LB1 exposed; point query and iterator forms; the `SA` provider seam |
 | `bidi.h` | bidirectional | UAX #9: paragraph level, resolved embedding levels, isolates, line reordering, mirroring |
 | `name.h` | names | UAX #44 character names including the algorithmic ones, name aliases, named sequences; name → codepoint with loose matching. Not included by the umbrella |
+| `collation.h` | collation | UTS #10 and the settings of UTS #35 Part 5, over a table the caller passes |
 | `unicode.h` | umbrella | every module except `name.h` |
 
 `vim_class.c` and the ECMAScript legacy case rules stay in `regex`: they are
@@ -132,17 +133,19 @@ point that takes `const uint32_t *, size_t` and reports indices. `regex`'s
 existing break API is already the first shape and `text`'s NFC is already the
 second; both are kept.
 
-**Normalisation and case mapping also take UTF-16.** (§6.5, §8.1.) Converting at the edge
+**Normalisation, case mapping and collation also take UTF-16.** (§6.5, §8.1, §9.4.) Converting at the edge
 was the first answer, and it cannot serve a caller whose strings are any
 sequence of code units, which is what a String is in ECMA-262: a surrogate
 that is not half of a pair has no UTF-8 spelling, `cutil`'s conversion rejects
-it, and replacing it changes the text. So these two families read UTF-16 the
+it, and replacing it changes the text. So these families read UTF-16 the
 way ECMA-262's `CodePointAt` does: a pair is one codepoint, and a lone
 surrogate is a codepoint of its own. It has combining class 0, no
-decomposition, no case mapping, and is neither cased nor case-ignorable, so it
+decomposition, no case mapping, and is neither cased nor case-ignorable, and
+collates as the character with its number, so it
 passes through unchanged and nothing reorders, composes or takes context
 across it. There is no invalid input and so no policy argument. No other
-module has a UTF-16 form.
+module has a UTF-16 form. Collation has no codepoint-array form, because
+nothing has asked for one.
 
 Byte offsets are the natural currency of a layout engine's cluster map (a
 character range in the source string maps to glyphs) and of a regex engine's
@@ -257,8 +260,9 @@ handler or a JIT's runtime, should either ever want it.
 
 `GUNI_Result` is the fixed vocabulary shared by the Ghoti.io libraries - `OK`, `ERR_INVALID`,
 `ERR_LIMIT`, `ERR_OOM`, `ERR_INTERNAL`, `ERR_UNSUPPORTED` - with no additions.
-`ERR_IO`, `ERR_FORMAT` and `ERR_CORRUPT` are in the enum for uniformity and
-nothing here returns them: the library reads no file and parses no format. A
+`ERR_FORMAT` and `ERR_CORRUPT` are for the one format it parses, a collation
+table (§9.4). `ERR_IO` is in the enum for uniformity and nothing returns it:
+the library reads no file. A
 `GUNI_Error` carries a byte offset and the codepoint at fault, as `chron`'s
 `GCHRON_Error` carries a position (§7.3 there), because "invalid UTF-8
 somewhere" is not a diagnostic.
@@ -277,7 +281,8 @@ build without network access. The **conformance files are committed too**,
 under `tests/data/ucd/<version>/`, which is the departure from `regex` (M4):
 `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `SentenceBreakTest.txt`,
 `LineBreakTest.txt`, `NormalizationTest.txt`, `BidiTest.txt` and
-`BidiCharacterTest.txt`, under the Unicode License v3 with its notice in
+`BidiCharacterTest.txt`, and in `tests/data/uca/<version>/` the DUCET and the
+two short collation tests, under the Unicode License v3 with its notice in
 `tests/data/ucd/LICENSE`. A clone's `make test` runs every conformance gate
 with no fetch and no skip.
 
@@ -754,9 +759,60 @@ a terminator. Low priority: layout rarely segments sentences.
 
 ### 9.3 What is *not* a seam
 
-Collation, transliteration, charset conversion, number and date formatting,
+Transliteration, charset conversion, number and date formatting,
 plural rules and display names have no seam, because nothing in this suite has
 asked and a seam nobody fills is an API promise nobody tests.
+
+### 9.4 Collation
+
+Collation is an algorithm over the UCD and a table that is not in it. The
+algorithm is here; the table is an argument. It is bytes in a documented
+format ([collation-table.md](collation-table.md)) and not a vtable, because a
+comparison looks up every character several times, because the whole of a table
+can then be checked once, and because a generator can be written from the
+document in any language. CLDR's root order is 0.6 MB that only a program that
+sorts wants, which is M6 again.
+
+**The table is hostile input.** `guni_collation_table_open()` checks every
+index, count, weight and tree in one pass without allocating, and nothing
+after it checks again. A tailoring is a second table that holds only what it
+changes, opened over the root it was made from; the two are joined by an
+identity, so that one release's tailoring over another release's root is
+refused and does not sort strangely.
+
+**One pass for each level, and no sort keys.** A comparison reads both strings
+once for primary weights and stops at the first difference, which is where
+almost all of them end; only strings equal so far are read again for the next
+level. Nothing is stored but a window of a few characters. Sort keys are not
+built, because no caller has asked for one: they are worth their memory when
+one string is compared many times. They would be another reader of the same
+weights and change nothing here.
+
+**What a mark can do is bounded.** The window holds characters decomposed and
+in canonical order, and a run of marks is as long as the text wants. Ordering
+one is §6.5's counting sort. A contraction can take a mark out of the middle
+of a run (UTS #10 S2.1.1), and looking for one by walking the run would make n
+marks cost n squared. The run is sorted, so its marks are in at most 55 blocks
+of one class, and only the first of each block can be taken, the rest being
+blocked by it: the search goes from block to block by bisection, and the marks
+already taken from a block are stepped over as one. `test_collation.cpp`
+measures that eight times the text is about eight times the work.
+
+**The common start is skipped**, back to a character that what comes before
+cannot affect. The table marks the characters of which that is not true.
+
+**Lone surrogates have weights**, those the table gives their numbers, and are
+never replaced: UTS #10 §10.1.1 allows either, and replacing would make
+strings equal that a caller can tell apart.
+
+**Normalization is not a setting.** LDML has one, `kk`, for implementations
+that are faster without; here it would save nothing, and UTS #35 lets an
+implementation always do it. LDML's `hiraganaQuaternary` is deprecated and
+absent.
+
+**Numbers have no longest length.** Implementations that pack a number into
+one weight cut it into pieces past some length and order the pieces. Here the
+count of digits comes first, whatever it is.
 
 ---
 
@@ -836,6 +892,8 @@ exhaustive checking the norm rather than the exception.
 | bidi | `BidiTest.txt` and `BidiCharacterTest.txt` | `tests/conformance/test_bidi.cpp` | the first is exhaustive over class sequences | none |
 | case mapping | `UnicodeData.txt` and `SpecialCasing.txt` re-read; Python `str.upper()`/`lower()`/`casefold()` | `test_sweep.cpp`; `unicodedata_diff.py` | yes for simple mappings | `python` |
 | names | `UnicodeData.txt` and `NameAliases.txt` re-read; Python `unicodedata.name()`/`lookup()` | as above | yes | `python` |
+| collation | UTS #10's `CollationTest` files, over a table made from the DUCET (`allkeys.txt`): 437,930 strings in order | `tests/conformance/test_collation_ducet.cpp` | every mapping and every contraction of the DUCET | none |
+| the same, with every setting, contexts and a tailoring | a second implementation in the tests, UTS #10 section 3 read literally: whole-string normalisation, rewriting, sort keys | `tests/unit/test_collation.cpp` | every combination of settings, random strings | none |
 | UTF-8 decoding | the Standard's Table 3-7 well-formed byte ranges, enumerated; the maximal-subpart examples in §3.9 | `tests/unit/test_utf.cpp` | every 1-, 2-, 3- and 4-byte sequence pattern | none |
 
 ### 12.1 The exhaustive sweep is a committed artifact
@@ -1081,7 +1139,9 @@ that `NFx(NFx(s)) == NFx(s)` and that the output is stream-safe when the input
 was), `fuzz_break.cpp` (every kind and tailoring; the property that
 boundaries are monotone and that the point query agrees with the iterator),
 `fuzz_bidi.cpp` (every direction; the property that levels are within range
-and reordering is a permutation), `fuzz_case.cpp`. Under ASan and UBSan, with
+and reordering is a permutation), `fuzz_case.cpp`, `fuzz_collate.cpp` (either two strings,
+against the second implementation of the tests, or the bytes of a table, which
+has to be refused or compare consistently). Under ASan and UBSan, with
 the limits driven by the options byte, so that one corpus exercises all of them.
 
 ### 12.6 Properties
@@ -1113,10 +1173,11 @@ include/ghoti.io/unicode/
   norm.h        the four forms, quick check, stream-safe
   break.h       UAX #29 ×3, UAX #14, LB1, iterator, GUNI_BreakProvider
   bidi.h        UAX #9
+  collation.h   UTS #10 and UTS #35 Part 5, over a table that is passed in
   name.h        UAX #44 names. Not included by the umbrella
   unicode.h     umbrella for every module except name.h
 src/
-  core/  utf/  char/  set/  script/  case/  norm/  break/  bidi/  name/
+  core/  utf/  char/  set/  script/  case/  norm/  break/  bidi/  name/  collate/
     each with <module>_internal.h and tables/ where generated
   char/tables/
     tables.h       GENERATED: the record struct, the trie, guni_record()
@@ -1128,7 +1189,8 @@ tools/ucd/
 tools/oracle/
   unicodedata_diff.py  icu_break.cpp  utf16_diff.py  icu_utf16.cpp
 tests/
-  unit/  conformance/  fuzz/  data/ucd/<version>/  data/sweep/
+  unit/  conformance/  fuzz/  data/ucd/<version>/  data/uca/<version>/
+  data/sweep/
 ```
 
 ### 13.0 What the tables cost
@@ -1155,7 +1217,8 @@ nothing and take no allocator. Normalisation, full case mapping and bidi
 write to caller buffers (§4.5). The one place an allocator appears is the
 `_with_allocator` variant of the bidi resolver for paragraphs longer than a
 caller wants on the stack, and it uses `GUNI_Allocator`, a typedef of
-`GCU_Allocator`.
+`GCU_Allocator`. The whole-string UTF-16 normalisation and the whole-string
+comparisons take one too, for a run of marks that is longer than their buffer.
 
 ### 13.2 Limits
 
@@ -1176,8 +1239,8 @@ two threads with one each share only the constant word lists.
 
 ## 14. Non-goals for the first stable release
 
-- **CLDR data**, in any form (M6). Collation, transliteration, formatting,
-  plural rules, display names, locale-specific tailorings beyond the three in
+- **CLDR data**, in any form (M6), collation tables among it. Transliteration,
+  formatting, plural rules, display names, locale-specific tailorings beyond the three in
   `SpecialCasing.txt`.
 - **Charset conversion** other than UTF-8/UTF-16/UTF-32.
 - **Dictionaries** for `SA` word breaking beyond Thai, Lao, Khmer and Burmese, and for Han and Kana word breaking (§9.1 is the seam).
@@ -1247,6 +1310,8 @@ author and answered on 2026-09-24; the rest stand as recommended.
     false rather than decoded as two ill-formed fragments - which would
     report a boundary in the middle of one character, and a caller mapping
     clusters to glyphs would believe it.
+21. **Collation takes its table as checked bytes, compares without sort keys,
+    and weighs lone surrogates.** §9.4.
 
 ---
 
@@ -1257,7 +1322,8 @@ author and answered on 2026-09-24; the rest stand as recommended.
   subparts), §3.11-3.13 (normalisation and case), Chapter 5.
 - UAX #9, Unicode Bidirectional Algorithm. UAX #14, Line Breaking Properties.
   UAX #15, Unicode Normalization Forms. UAX #29, Unicode Text Segmentation.
-  UAX #44, Unicode Character Database. UTS #39, Unicode Security Mechanisms
+  UAX #44, Unicode Character Database. UTS #10, Unicode Collation Algorithm.
+  UTS #35 Part 5, Collation. UTS #39, Unicode Security Mechanisms
   (script runs). UTS #51, Unicode Emoji.
 - Unicode License v3, for the data and conformance files.
 - `libs/chron/documentation/design.md` §3.7 (zero refuses), §8.5 (providers),

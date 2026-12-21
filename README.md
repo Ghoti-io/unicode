@@ -13,13 +13,15 @@ This is what the library implements.
 - NFC, NFD, NFKC and NFKD, over code points, UTF-8 or UTF-16, and in bounded steps over UTF-16.
 - Grapheme, word and sentence boundaries, and line breaking, with word-list breaking for Thai, Lao, Khmer and Burmese.
 - The bidirectional algorithm, script runs, and character names.
+- Collation: the Unicode Collation Algorithm with CLDR's settings and tailorings, over UTF-8 or UTF-16, and in bounded steps over UTF-16. The caller brings the collation table.
 
 ## Before you call it
 
-- UTF-8 first; normalisation and case mapping also take UTF-16. There is no locale data, and nothing that touches the operating system. Collation and charset conversion are absent; [documentation/design.md](documentation/design.md) is where that is settled.
+- UTF-8 first; normalisation, case mapping and collation also take UTF-16. There is no locale data, and nothing that touches the operating system. Charset conversion is absent; [documentation/design.md](documentation/design.md) is where that is settled.
+- A collation table is bytes in the format of [documentation/collation-table.md](documentation/collation-table.md). None comes with this library, and there is no order without one.
 - `guni_ucd_version()` is the Unicode version the tables were generated from. `guni_version_string()` is this library's own version.
-- Three things allocate: the bidi resolver, once a paragraph is longer than its stack buffer; UTF-16 normalisation of a whole string, for a long run of combining marks; and the Thai/Lao/Khmer/Burmese word-list segmenter, whose working memory is its cache. Everything else is a pure function over the caller's memory.
-- `NULL` for an allocator is cutil's default, and only those three ask for one. A normalisation stream asks its caller for memory instead.
+- Four things allocate: the bidi resolver, once a paragraph is longer than its stack buffer; UTF-16 normalisation of a whole string, and collation of two, for a long run of combining marks; and the Thai/Lao/Khmer/Burmese word-list segmenter, whose working memory is its cache. Everything else is a pure function over the caller's memory.
+- `NULL` for an allocator is cutil's default, and only those four ask for one. A normalisation or collation stream asks its caller for memory instead.
 - The word lists are ICU's, about 1.4 MB of the library; their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 | Standard | What it means here |

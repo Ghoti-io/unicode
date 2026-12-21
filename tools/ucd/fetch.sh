@@ -92,6 +92,8 @@ ucd/emoji/emoji-variation-sequences.txt
 emoji/emoji-sequences.txt
 emoji/emoji-zwj-sequences.txt
 emoji/emoji-test.txt
+uca/allkeys.txt
+uca/CollationTest.zip
 "
 
 mkdir -p "$dest"
@@ -107,6 +109,17 @@ for path in $files; do
   curl --fail --silent --show-error --location \
       --output "$dest/$name.partial" "$base/$path"
   mv "$dest/$name.partial" "$dest/$name"
+done
+
+# The collation tests come as an archive of four files. The two short ones have
+# the same strings as the others, without the comments.
+for name in CollationTest_NON_IGNORABLE_SHORT.txt \
+    CollationTest_SHIFTED_SHORT.txt; do
+  if [ ! -s "$dest/$name" ]; then
+    unzip -p "$dest/CollationTest.zip" "CollationTest/$name" \
+        > "$dest/$name.partial"
+    mv "$dest/$name.partial" "$dest/$name"
+  fi
 done
 
 printf '\nUCD %s is in %s\n' "$version" "$dest"

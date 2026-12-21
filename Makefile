@@ -860,6 +860,11 @@ CONFORMANCE_FILES := GraphemeBreakTest.txt WordBreakTest.txt \
 	SentenceBreakTest.txt LineBreakTest.txt NormalizationTest.txt \
 	BidiTest.txt BidiCharacterTest.txt
 
+# The DUCET and its tests, which are UTS #10's and versioned with the UCD.
+UCA_CONFORMANCE_DIR := tests/data/uca/$(UCD_VERSION)
+UCA_CONFORMANCE_FILES := allkeys.txt CollationTest_NON_IGNORABLE_SHORT.txt \
+	CollationTest_SHIFTED_SHORT.txt
+
 ucd-present:
 	@if [ ! -d $(UCD_DIR) ]; then \
 		printf "\033[0;31m\n### The UCD is not here ###\033[0m\n" >&2; \
@@ -942,6 +947,11 @@ install-conformance: ucd-present
 	@for f in $(CONFORMANCE_FILES); do \
 		cp $(UCD_DIR)/$$f $(CONFORMANCE_DIR)/$$f; \
 		printf "  %s\n" "$(CONFORMANCE_DIR)/$$f"; \
+	done
+	@mkdir -p $(UCA_CONFORMANCE_DIR)
+	@for f in $(UCA_CONFORMANCE_FILES); do \
+		cp $(UCD_DIR)/$$f $(UCA_CONFORMANCE_DIR)/$$f; \
+		printf "  %s\n" "$(UCA_CONFORMANCE_DIR)/$$f"; \
 	done
 	@printf "\033[0;32mConformance files installed. Commit them: a gate that can\n"
 	@printf "skip for want of data is not a gate.\033[0m\n"
@@ -1166,6 +1176,7 @@ TIER0_FILES := include/ghoti.io/unicode/core.h include/ghoti.io/unicode/utf.h \
 	include/ghoti.io/unicode/norm.h include/ghoti.io/unicode/break.h \
 	include/ghoti.io/unicode/bidi.h include/ghoti.io/unicode/unicode.h \
 	include/ghoti.io/unicode/allocator.h \
+	include/ghoti.io/unicode/collation.h src/collate/*.c src/collate/*.h \
 	src/core/*.c src/core/*.h src/utf/*.c src/utf/*.h src/char/*.c src/char/*.h \
 	src/char/tables/*.c src/char/tables/*.h \
 	src/norm/tables/*.c src/case/tables/*.c src/script/tables/*.c \
@@ -1643,8 +1654,9 @@ $(eval $(call fuzz-rule,fuzz_bidi,bidi))
 $(eval $(call fuzz-rule,fuzz_break,break))
 $(eval $(call fuzz-rule,fuzz_case,case))
 $(eval $(call fuzz-rule,fuzz_name,name))
+$(eval $(call fuzz-rule,fuzz_collate,collate))
 
-FUZZ_NAMES := utf norm bidi break case name
+FUZZ_NAMES := utf norm bidi break case name collate
 
 fuzz: ## Build and run every fuzzer for $(FUZZ_TIME) seconds each
 fuzz: $(addprefix fuzz-run-,$(FUZZ_NAMES))

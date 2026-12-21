@@ -35,6 +35,7 @@
 #include <ghoti.io/unicode/break.h>
 #include <ghoti.io/unicode/case.h>
 #include <ghoti.io/unicode/char.h>
+#include <ghoti.io/unicode/collation.h>
 #include <ghoti.io/unicode/core.h>
 #include <ghoti.io/unicode/enums.h>
 #include <ghoti.io/unicode/norm.h>
