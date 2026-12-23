@@ -858,7 +858,7 @@ CONFORMANCE_DIR := tests/data/ucd/$(UCD_VERSION)
 # Every file tests/conformance/ reads. Committed, so that no gate can skip.
 CONFORMANCE_FILES := GraphemeBreakTest.txt WordBreakTest.txt \
 	SentenceBreakTest.txt LineBreakTest.txt NormalizationTest.txt \
-	BidiTest.txt BidiCharacterTest.txt
+	BidiTest.txt BidiCharacterTest.txt IdnaTestV2.txt
 
 # The DUCET and its tests, which are UTS #10's and versioned with the UCD.
 UCA_CONFORMANCE_DIR := tests/data/uca/$(UCD_VERSION)
@@ -879,6 +879,7 @@ ucd-present:
 gen-ucd-tables: ## Regenerate the committed Unicode tables from the UCD
 gen-ucd-tables: ucd-present
 	@python3 tools/ucd/gen_tables.py
+	@python3 tools/ucd/gen_idna.py
 	@python3 tools/ucd/gen_sweep.py
 	@printf "\033[0;32mTables and sweep fixture regenerated. Read the diff.\033[0m\n"
 
@@ -887,6 +888,7 @@ check-ucd-tables: ucd-present
 	@rm -rf $(BUILD_DIR)/ucd-check
 	@mkdir -p $(BUILD_DIR)/ucd-check
 	@python3 tools/ucd/gen_tables.py --out $(BUILD_DIR)/ucd-check
+	@python3 tools/ucd/gen_idna.py --out $(BUILD_DIR)/ucd-check
 	@python3 tools/ucd/gen_sweep.py --out $(BUILD_DIR)/ucd-check
 	@stale=""; \
 	for f in $$(cd $(BUILD_DIR)/ucd-check && find . -type f | sort); do \
@@ -1071,22 +1073,25 @@ check-oracle-icu-exhaustive: ucd-present $(TEST_EXECUTABLES)
 		--upto $(ICU_UPTO))
 
 oracle-images: ## Build the oracle images that are built here rather than pulled
-# Only `icu` is built here; the CPython pins are stock images pulled by digest.
-# Separate from the gate because it takes minutes and a gate should not: ICU is
-# compiled from source, for the reason containers/icu/Dockerfile gives.
+# `icu` and `idna` are built here; the CPython pins are stock images pulled by
+# digest. Separate from the gates because it takes minutes and a gate should
+# not: ICU is compiled from source, for the reason containers/icu/Dockerfile
+# gives.
 oracle-images:
-	@tag=$$(awk -F'\t' '/^icu\t/ {print $$2}' tools/oracle/containers/IMAGES); \
+	@for name in icu idna; do \
+	tag=$$(awk -F'\t' -v name="$$name" '$$1 == name {print $$2}' tools/oracle/containers/IMAGES); \
 	case "$$tag" in \
 		*$(ORACLE_IMAGE_PREFIX)*) ;; \
-		*) printf "IMAGES names the icu image %s, which is not under the\n" "$$tag" >&2; \
+		*) printf "IMAGES names the $$name image %s, which is not under the\n" "$$tag" >&2; \
 		   printf "convention's prefix %s. A library that\n" "$(ORACLE_IMAGE_PREFIX)" >&2; \
 		   printf "names its image outside the prefix is one oracle-clean will\n" >&2; \
 		   printf "refuse to remove, so the two must agree.\n" >&2; \
 		   exit 1 ;; \
 	esac; \
 	docker build -t "$$tag" \
-		-f tools/oracle/containers/icu/Dockerfile \
-		tools/oracle/containers/icu
+		-f tools/oracle/containers/$$name/Dockerfile \
+		tools/oracle/containers/$$name || exit 1; \
+	done
 
 # The naming convention:
 #
@@ -1146,13 +1151,18 @@ check-oracle-icu-utf16: $(UTF16_ASK)
 	$(call run-oracle,icu,tools/oracle/utf16_diff.py --ours $(UTF16_ASK) \
 		--cases $(UTF16_CASES) --seed $(UTF16_SEED))
 
+check-oracle-idna: ## Compare the host-name tables with python-idna's
+check-oracle-idna: ucd-present
+	$(call run-oracle,idna,python3 tools/oracle/idna_diff.py)
+
 check-oracles: ## Run every differential
 check-oracles: check-oracle-unicodedata check-oracle-unicodedata-strict \
-	check-oracle-icu check-oracle-icu-sa check-oracle-icu-utf16
+	check-oracle-icu check-oracle-icu-sa check-oracle-icu-utf16 \
+	check-oracle-idna
 
 .PHONY: check-oracle-unicodedata check-oracle-unicodedata-strict
 .PHONY: check-oracle-icu check-oracle-icu-exhaustive check-oracle-icu-sa
-.PHONY: check-oracle-icu-utf16
+.PHONY: check-oracle-icu-utf16 check-oracle-idna
 .PHONY: check-oracles oracle-images oracle-clean
 
 ####################################################################
@@ -1177,6 +1187,8 @@ TIER0_FILES := include/ghoti.io/unicode/core.h include/ghoti.io/unicode/utf.h \
 	include/ghoti.io/unicode/bidi.h include/ghoti.io/unicode/unicode.h \
 	include/ghoti.io/unicode/allocator.h \
 	include/ghoti.io/unicode/collation.h src/collate/*.c src/collate/*.h \
+	include/ghoti.io/unicode/idna.h src/idna/*.c src/idna/tables/*.c \
+	src/idna/tables/*.h \
 	src/core/*.c src/core/*.h src/utf/*.c src/utf/*.h src/char/*.c src/char/*.h \
 	src/char/tables/*.c src/char/tables/*.h \
 	src/norm/tables/*.c src/case/tables/*.c src/script/tables/*.c \
@@ -1655,8 +1667,9 @@ $(eval $(call fuzz-rule,fuzz_break,break))
 $(eval $(call fuzz-rule,fuzz_case,case))
 $(eval $(call fuzz-rule,fuzz_name,name))
 $(eval $(call fuzz-rule,fuzz_collate,collate))
+$(eval $(call fuzz-rule,fuzz_idna,idna))
 
-FUZZ_NAMES := utf norm bidi break case name collate
+FUZZ_NAMES := utf norm bidi break case name collate idna
 
 fuzz: ## Build and run every fuzzer for $(FUZZ_TIME) seconds each
 fuzz: $(addprefix fuzz-run-,$(FUZZ_NAMES))

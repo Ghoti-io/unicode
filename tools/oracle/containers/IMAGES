@@ -73,3 +73,8 @@ python-next	docker.io/library/python:3.15-rc-slim@sha256:4c269ae51995d15c7115f34
 # table does not know about, and the explainer's guard suite certainly would not:
 # its cases are the ones somebody thought of.
 icu	localhost/ghoti-unicode-oracle-icu:78.3	Unicode 17.0	UAX #29 grapheme, word and sentence boundaries; UAX #14 line breaks under all three LB1 tailorings
+
+# python-idna, a second reading of RFC 5892's algorithm and of the UTS #46
+# mapping table. Built here: see containers/idna/Dockerfile. The version is
+# that of the tables in the package, and it has to be tools/ucd/UCD_VERSION's.
+idna	localhost/ghoti-unicode-oracle-idna:3.19	idnadata 17.0.0	The IDNA2008 derived property, and the mapping of UTS #46

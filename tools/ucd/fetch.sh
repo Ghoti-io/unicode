@@ -92,6 +92,8 @@ ucd/emoji/emoji-variation-sequences.txt
 emoji/emoji-sequences.txt
 emoji/emoji-zwj-sequences.txt
 emoji/emoji-test.txt
+idna/IdnaMappingTable.txt
+idna/IdnaTestV2.txt
 uca/allkeys.txt
 uca/CollationTest.zip
 "

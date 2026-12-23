@@ -25,13 +25,14 @@ tests/unit/                 Unit tests (gtest)
 tests/conformance/          The Unicode conformance files and their runners (from phase A)
 tests/data/                 Fixtures, reached through GUNI_TEST_DATA
 tests/fuzz/                 libFuzzer harnesses and seed corpus (from phase A)
-tools/ucd/                  fetch.sh, gen_tables.py, gen_sweep.py, UCD_VERSION
+tools/ucd/                  fetch.sh, gen_tables.py, gen_idna.py, gen_sweep.py,
+                            UCD_VERSION
 tools/oracle/               The differentials, and how a reference is reached
 tools/oracle/containers/    IMAGES: every oracle pinned by digest
 tools/check-stamps.py       The flag-stamp gate
 ```
 
-## The data, and the two scripts that read it
+## The data, and the scripts that read it
 
 The UCD is **fetched, not committed** - 29 MB of somebody else's data - and
 everything derived from it is committed, so that a clone builds and tests with
@@ -44,7 +45,8 @@ make check-ucd-tables         # fail if a committed file is not what they emit
 make install-conformance      # copy the conformance files in, to be committed
 ```
 
-Two scripts read the UCD and **they are deliberately not one script**:
+The library's tables and the sweep that checks them are **deliberately not
+written by one script**:
 
 - `tools/ucd/gen_tables.py` emits what the library ships: `enums.h`, the
   property record, the trie, the runs, the blocks, the numeric values and the
@@ -52,6 +54,7 @@ Two scripts read the UCD and **they are deliberately not one script**:
   `char.h` - the trie, the runs, the name tables and the sweep all read that
   registry (design.md section 5.3). If adding one needs more than that, the
   generator has grown a special case and the special case is the bug.
+- `tools/ucd/gen_idna.py` emits the two tables of `idna.h`.
 - `tools/ucd/gen_sweep.py` emits the oracle: `tests/data/sweep/<version>.sums`,
   a checksum per property over its value at all 1,114,112 codepoints. It parses
   the same files with its own code - range lists and a linear merge where the
@@ -113,7 +116,8 @@ a container engine and the fetched UCD - so they are targets of their own:
 make check-oracle-unicodedata          # a released CPython, UCD 16.0: advisory
 make check-oracle-unicodedata-strict   # one on UCD 17.0: this one can fail
 make check-oracle-icu                  # ICU 78.3, UCD 17.0: segmentation
-make check-oracles                     # all three
+make check-oracle-idna                 # python-idna 3.19: the host-name tables
+make check-oracles                     # all of them
 make oracle-images                     # build the images that are built here
 ```
 

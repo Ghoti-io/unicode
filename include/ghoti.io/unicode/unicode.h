@@ -38,6 +38,7 @@
 #include <ghoti.io/unicode/collation.h>
 #include <ghoti.io/unicode/core.h>
 #include <ghoti.io/unicode/enums.h>
+#include <ghoti.io/unicode/idna.h>
 #include <ghoti.io/unicode/norm.h>
 #include <ghoti.io/unicode/script.h>
 #include <ghoti.io/unicode/set.h>

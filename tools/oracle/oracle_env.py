@@ -91,6 +91,13 @@ PROBE["python-next"] = PROBE["python"]
 # check and the fact it checks.
 PROBE["icu"] = (["icu-version"], "ICU ")
 
+# python-idna carries tables of its own, so their version is what is asked for.
+PROBE["idna"] = ([
+    "python3", "-c",
+    "import idna, idna.idnadata; print('idna %s, idnadata %s'"
+    " % (idna.__version__, idna.idnadata.__version__))",
+], "idnadata ")
+
 _pins = None
 _cache = {}
 

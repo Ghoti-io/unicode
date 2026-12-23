@@ -116,11 +116,11 @@ behind a header and not woven through `char.h`.
 | `bidi.h` | bidirectional | UAX #9: paragraph level, resolved embedding levels, isolates, line reordering, mirroring |
 | `name.h` | names | UAX #44 character names including the algorithmic ones, name aliases, named sequences; name → codepoint with loose matching. Not included by the umbrella |
 | `collation.h` | collation | UTS #10 and the settings of UTS #35 Part 5, over a table the caller passes |
+| `idna.h` | host names | UTS #46 ToASCII and ToUnicode, nontransitional, each check behind a flag; IDNA2008 validity |
 | `unicode.h` | umbrella | every module except `name.h` |
 
 `vim_class.c` and the ECMAScript legacy case rules stay in `regex`: they are
 dialect features that happen to consume Unicode data, not Unicode services.
-IDNA2008 and UTS #46 stay in `text` for now (§15.3).
 
 ---
 
@@ -611,6 +611,28 @@ holding the kind, the tailoring, the provider, its position, and, for a
 grapheme walk, the codepoint it just passed. No allocation; no hidden state;
 two iterators over one buffer do not interact.
 
+### 7.5 Host names
+
+`guni_idna_to_ascii()` and `guni_idna_to_unicode()` are the two operations of
+UTS #46, and `guni_idna2008_is_hostname()` is RFC 5891 to 5893 over the same
+steps. What was decided:
+
+- **Zero is every check.** A flag leaves one out. The names of the flags say
+  what they allow, not which check of the Standard they turn off, so that a
+  call that passes one shows what it lets in.
+- **Nontransitional only.** The Standard deprecates the transitional form.
+  `IgnoreInvalidPunycode` is not offered either: it makes a label that cannot
+  be decoded pass, and ToASCII would hand it to the DNS.
+- **A name that fails gives no string.** The Standard's ToUnicode gives one
+  even then, for showing to a person. A caller that shows a name has the text
+  it passed, and a converted string beside an error is easily used by mistake.
+- **1,024 codepoints at most.** Punycode takes time that grows with the square
+  of the label, so a name with no limit would be a way to spend it. The DNS
+  allows 253 octets.
+- **One table per question.** RFC 5892's property is derived from the UCD by
+  the RFC's own algorithm; UTS #46's status and mapping come from the file
+  published with the same Unicode version.
+
 ---
 
 ## 8. Case
@@ -865,7 +887,7 @@ The gate on all of that is a round trip over every codepoint that has a name -
 | Consumer | Uses | Modules | Migration note |
 | --- | --- | --- | --- |
 | `regex` | properties as range lists for `\p{...}`; the four segmentations for `\b{gcb}` etc.; fold orbits; names for `\N{...}`; script runs for `(*sr:...)` | `set`, `break` (with `STRICT`), `case`, `name`, `script` | Deletes `src/unicode/` except `vim_class.c`; its own tables go; `test_unicode.cpp` and `test_break.cpp` move here. Applies LB1 itself (§7.3) |
-| `text` | NFC for IDNA and YAML; `Bidi_Class`, `Joining_Type`, `Hangul_Syllable_Type`, combining class for the IDNA validity rules | `norm`, `char` | Deletes `nfc.c`, `nfc_utf8.c`, `nfc_tables.c`; keeps `idna.c` and its two mapping tables (§15.3) |
+| `text` | NFC for YAML; the host-name formats of JSON Schema; identifiers for JSON5 | `norm`, `idna`, `char` | Deletes `nfc.c`, `nfc_utf8.c`, `nfc_tables.c`; calls `guni_idna2008_is_hostname()` for its host-name formats |
 | `ctang` | grapheme cluster boundaries for its string type | `break` | Replaces `UBRK_CHARACTER` and the two UTF-16 conversions in `src/unicodeString.c`; ICU leaves the suite |
 | `font` | script itemisation; bidi levels and reordering; grapheme boundaries for the cluster map; line-break opportunities with every CSS `line-break` value, the writing-system field and the `SA` seam; NFD for mark decomposition; joining, Indic, USE, emoji and vertical-orientation properties for the shapers | `script`, `bidi`, `break`, `norm`, `char` | Designed against it; `libs/font/documentation/design.md` |
 
@@ -891,6 +913,8 @@ exhaustive checking the norm rather than the exception.
 | the same, second opinion | **ICU** `ubrk_*` in the root locale, over generated strings | `tools/oracle/icu_break.cpp`, `make check-oracle-icu` | random, seeded | `icu`, built here: the driver links only ICU and is compiled inside its image, as `regex`'s `pcre2_match` is |
 | normalisation | `NormalizationTest.txt` - every codepoint with a decomposition, in all four forms, plus the invariants of its Part 1 over *every other* codepoint | `tests/conformance/test_norm.cpp` | **yes**, by the file's own design | none |
 | bidi | `BidiTest.txt` and `BidiCharacterTest.txt` | `tests/conformance/test_bidi.cpp` | the first is exhaustive over class sequences | none |
+| host names | `IdnaTestV2.txt`, with every combination of the flags | `tests/conformance/test_idna_uts46.cpp` | 6,391 names, 64 questions each | none |
+| the tables of IDNA2008 and UTS #46 | **python-idna**, whose tables another author derived | `tools/oracle/idna_diff.py`, `make check-oracle-idna` | yes | `idna`, built here for the version of its tables |
 | case mapping | `UnicodeData.txt` and `SpecialCasing.txt` re-read; Python `str.upper()`/`lower()`/`casefold()` | `test_sweep.cpp`; `unicodedata_diff.py` | yes for simple mappings | `python` |
 | names | `UnicodeData.txt` and `NameAliases.txt` re-read; Python `unicodedata.name()`/`lookup()` | as above | yes | `python` |
 | collation | UTS #10's `CollationTest` files, over a table made from the DUCET (`allkeys.txt`): 437,930 strings in order | `tests/conformance/test_collation_ducet.cpp` | every mapping and every contraction of the DUCET | none |
@@ -1142,7 +1166,9 @@ boundaries are monotone and that the point query agrees with the iterator),
 `fuzz_bidi.cpp` (every direction; the property that levels are within range
 and reordering is a permutation), `fuzz_case.cpp`, `fuzz_collate.cpp` (either two strings,
 against the second implementation of the tests, or the bytes of a table, which
-has to be refused or compare consistently). Under ASan and UBSan, with
+has to be refused or compare consistently), `fuzz_idna.cpp` (the first byte is
+the flags; ToASCII of its own output and of ToUnicode's is the same name).
+Under ASan and UBSan, with
 the limits driven by the options byte, so that one corpus exercises all of them.
 
 ### 12.6 Properties
@@ -1174,11 +1200,13 @@ include/ghoti.io/unicode/
   norm.h        the four forms, quick check, stream-safe
   break.h       UAX #29 ×3, UAX #14, LB1, iterator, GUNI_BreakProvider
   bidi.h        UAX #9
+  idna.h        UTS #46, and IDNA2008 validity
   collation.h   UTS #10 and UTS #35 Part 5, over a table that is passed in
   name.h        UAX #44 names. Not included by the umbrella
   unicode.h     umbrella for every module except name.h
 src/
-  core/  utf/  char/  set/  script/  case/  norm/  break/  bidi/  name/  collate/
+  core/  utf/  char/  set/  script/  case/  norm/  break/  bidi/  name/
+  collate/  idna/
     each with <module>_internal.h and tables/ where generated
   char/tables/
     tables.h       GENERATED: the record struct, the trie, guni_record()
@@ -1186,7 +1214,7 @@ src/
     misc_data.c    GENERATED: blocks, numeric values
     names_data.c   GENERATED: property and value names, loose-matched aliases
 tools/ucd/
-  fetch.sh  gen_tables.py  gen_sweep.py  test_gen.py  UCD_VERSION
+  fetch.sh  gen_tables.py  gen_idna.py  gen_sweep.py  UCD_VERSION
 tools/oracle/
   unicodedata_diff.py  icu_break.cpp  utf16_diff.py  icu_utf16.cpp
 tests/
@@ -1248,7 +1276,6 @@ two threads with one each share only the constant word lists.
   `SpecialCasing.txt`.
 - **Charset conversion** other than UTF-8/UTF-16/UTF-32.
 - **Dictionaries** for `SA` word breaking beyond Thai, Lao, Khmer and Burmese, and for Han and Kana word breaking (§9.1 is the seam).
-- **IDNA and UTS #46** (§15.3).
 - **Regular-expression syntax** for properties (`\p{...}` parsing is `regex`'s;
   this library exposes the name lookup it needs).
 - **Unicode Security Mechanisms** (UTS #39 confusables), beyond the script-run
@@ -1270,8 +1297,11 @@ author and answered on 2026-09-24; the rest stand as recommended.
    preamble. `ucd` would undersell a library that holds algorithms.
 3. **Names are their own header.** Decided. The alternative leaves 31,603 lines in
    `regex` for the next consumer to write again.
-4. **IDNA and UTS #46 stay in `text`.** Recommended. A Unicode standard, but
-   about host names, and one consumer is not a library. Revisit on a second.
+4. **IDNA and UTS #46 are here.** They were in `text` while JSON Schema's
+   host-name formats were their one consumer. An HTTP client is the second: it
+   needs the ASCII form of a host, and `text` only needed to know whether a
+   name is valid. Both questions are answered by the same steps and tables, so
+   both functions moved.
 5. **LB1 is applied by the caller.** §7.3. The alternative - two tables, one
    per tailoring - doubles the data to avoid one function call.
 6. **Script runs move.** `regex`'s `script_run.c` implements UTS #39's
