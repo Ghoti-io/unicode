@@ -71,8 +71,7 @@ extern "C" {
  * The resolver needs about eleven bytes of working state per character - the
  * mutable class each rule rewrites, and where each isolate initiator's
  * matching PDI is - and that state is a fixed buffer here. A longer paragraph
- * is guni_bidi_levels_with_allocator()'s job, which is the one place in this
- * library an allocator appears (design.md section 13.1).
+ * is guni_bidi_levels_with_allocator()'s job (design.md section 13.1).
  */
 #define GUNI_BIDI_MAX_STACK_LENGTH 1024
 
@@ -130,8 +129,8 @@ GUNI_API GUNI_Result guni_bidi_levels(const uint32_t * text, size_t len,
  * @brief guni_bidi_levels() for a paragraph of any length.
  *
  * Identical in every respect except that the working state comes from
- * @p allocator instead of the stack, and is released before returning. This
- * is the only allocating function in the library.
+ * @p allocator instead of the stack, and is released before returning. No
+ * other function in this header allocates.
  *
  * @param allocator The allocator, or NULL for the default.
  * @return As guni_bidi_levels(), plus GUNI_ERR_OOM.

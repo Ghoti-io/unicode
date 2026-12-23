@@ -24,11 +24,12 @@
  * UTF-8, which is this library's primary encoding: every algorithm takes a
  * `const char *` and reports byte offsets into it.
  *
- * There is no UTF-16 entry point anywhere in this library
- * (documentation/design.md section 4.1, M3). A caller holding UTF-16
- * converts once at the edge with cutil's `utf.h`; carrying a second copy of
- * every function is what ICU does and what makes every UTF-8 program pay for
- * two conversions per call.
+ * UTF-16 is read directly only where a caller is likely to hold it:
+ * normalization (norm.h), case mapping (case.h) and collation (collation.h)
+ * have UTF-16 forms, and guni_utf16_decode() and guni_utf16_encode() here
+ * handle one codepoint (documentation/design.md section 4.1). For every other
+ * module, a caller holding UTF-16 converts once at the edge with cutil's
+ * `utf.h`.
  *
  * What invalid input does is the caller's choice on every entry point, and
  * the choice that is zero is to refuse (section 4.3).

@@ -7,9 +7,10 @@ that way. The behaviour it describes is what the library implements.
 tables, and the algorithms the Unicode Standard Annexes define over them -
 normalisation, segmentation, line breaking, bidirectional ordering, case
 mapping, and the properties a shaper needs. It exists so the rest of the suite shares one copy of those tables and
-algorithms. `text` links it. `regex` still carries its own tables for the
-properties a pattern needs, and `ctang` still links ICU for one
-grapheme-cluster iterator.
+algorithms. `text`, `regex`, `font` and `ctang` link it. `regex` takes every
+property's codepoints from here; the tables it generates for itself hold
+dialect matters, such as how each dialect spells a property name and folds
+case.
 
 The prefix is `GUNI_` / `guni_`. The package is `ghoti.io-unicode-0`, the
 include path `<ghoti.io/unicode/...>`. The include path sits beside ICU's
@@ -65,7 +66,7 @@ five are this suite's own; the rest are the field's.
 | --- | --- | --- | --- |
 | M1 | The same tables generated three times by three libraries, from three generators, with three version pins nothing checks | This suite: `regex` and `text` at UCD 17.0.0 by coincidence, `font` about to be the third | One generator, one pin, one committed output, and the version is queryable (§5.4) |
 | M2 | A tailoring decision baked into a shared table at generation time | `regex`'s generator applies UAX #14's LB1 while generating: `CJ` becomes `NS`, so `line-break: loose` is unreachable and a layout engine cannot ask for it | Tables carry the unresolved classes; LB1 is a function the caller applies with a policy, and the policy is the whole CSS `line-break` property rather than LB1's binary choice (§7.3) |
-| M3 | A UTF-16 API, so every UTF-8 program converts on the way in and out | ICU's `u_*` functions; `ctang`'s `u_strFromUTF8`/`u_strToUTF8` are half its ICU call sites | UTF-8 is the primary encoding; boundaries are byte offsets; a codepoint-array entry point stands beside it, and no UTF-16 API exists (§4.1) |
+| M3 | A UTF-16 API, so every UTF-8 program converts on the way in and out | ICU's `u_*` functions; `ctang`'s `u_strFromUTF8`/`u_strToUTF8` are half its ICU call sites | UTF-8 is the primary encoding; boundaries are byte offsets; a codepoint-array entry point stands beside it, and normalisation, case mapping and collation have UTF-16 forms beside it, not under it (§4.1) |
 | M4 | A conformance gate that skips when its data is absent, with no second gate | `regex`'s `test_break.cpp` skips without `third_party/ucd/`; defensible there because the Perl differential also exists, indefensible for a shared owner | The conformance files are committed; the gate cannot skip (§12.2) |
 | M5 | One consumer's call shape imposed on the next consumer | Would have been `font` looping a per-position query written for `regex` | Both shapes - point query and bulk iteration - are first-class and generated from one source (§4.2) |
 | M6 | Character data and locale data in one library, so linking one means shipping the other | ICU: 30 MB of data, most of it CLDR, needed by nobody who wanted a grapheme iterator | Unicode Character Database only. Locale tailorings arrive through provider vtables (§9) and collation tables as bytes (§9.4), as `chron` §8.5 and `text`'s regex provider already do. `chron` §14 states the position: shipping CLDR is shipping ICU's problem |
@@ -1205,8 +1206,7 @@ Measured at UCD 17.0.0, `.rodata` in the release build:
 
 | `data_khmer.o`, `data_burmese.o`, `data_lao.o`, `data_thai.o` | 622,116 + 373,768 + 214,700 + 157,734 | the four word-list tries (§9.1): 81,028, 41,120, 30,550 and 26,383 words |
 
-The first three rows are the 316 KB for 97 properties in both call shapes, against the 54,736 lines of
-generated C that `regex` carries for fewer of them. The reason is §4.2's
+The first three rows are the 316 KB for 97 properties in both call shapes. What keeps it that small is §4.2's
 shared record: the alternative - a table per property - spends its space on
 storing the same correlations once per property.
 
@@ -1214,11 +1214,15 @@ storing the same correlations once per property.
 
 Property, case-simple, mirror and quick-check functions allocate
 nothing and take no allocator. Normalisation, full case mapping and bidi
-write to caller buffers (§4.5). The one place an allocator appears is the
-`_with_allocator` variant of the bidi resolver for paragraphs longer than a
-caller wants on the stack, and it uses `GUNI_Allocator`, a typedef of
-`GCU_Allocator`. The whole-string UTF-16 normalisation and the whole-string
-comparisons take one too, for a run of marks that is longer than their buffer.
+write to caller buffers (§4.5). An allocator, `GUNI_Allocator`, which is a
+typedef of `GCU_Allocator`, appears in four places:
+
+- the `_with_allocator` variant of the bidi resolver, for paragraphs longer
+  than a caller wants on the stack;
+- the whole-string UTF-16 normalisation functions, for a run of marks longer
+  than their buffer;
+- the whole-string collation comparisons, for the same reason;
+- `guni_sa_dictionary_create()`, for the segmenter and its working memory.
 
 ### 13.2 Limits
 
@@ -1277,7 +1281,8 @@ author and answered on 2026-09-24; the rest stand as recommended.
    (`NONE`), and on the line-break tailoring (`STRICT` is zero because it is
    the Standard's own worked example and `regex`'s existing behaviour, not
    because it is stricter).
-8. **No UTF-16 API.** §4.1. `cutil` converts.
+8. **UTF-16 only where a caller holds it.** §4.1. Normalisation, case mapping
+   and collation have UTF-16 forms. For every other module `cutil` converts.
 9. **The conformance files are committed.** §5.1, M4.
 10. **Emoji data is pinned to the UCD version.** They have tracked each other
     since Emoji 11; if they ever diverge, `fetch.sh` gains a second pin.
