@@ -633,6 +633,28 @@ steps. What was decided:
   the RFC's own algorithm; UTS #46's status and mapping come from the file
   published with the same Unicode version.
 
+### 7.6 SASLprep
+
+`guni_saslprep()` is RFC 4013. What was decided:
+
+- **Unicode 3.2 throughout**, as RFC 3454 requires. The tables are generated
+  from the RFC's own text. Normalization uses this library's current tables:
+  the stability policy makes them agree with 3.2 on the characters it had,
+  except for the five that Corrigendum #4 changed, which are mapped the old
+  way. Text is normalized piece by piece between the code points 3.2 had not
+  assigned.
+- **Zero is a stored string**, the stricter of the two, so that a caller who
+  passes nothing does not let an unassigned code point into something kept.
+- **The space mapping comes before the removals**, which matters for U+200B,
+  in both tables.
+- **1,024 code points at most**, on the stack and cleared afterwards, so a
+  password is never left in memory the library allocated.
+- **The reference.** `make check-oracle-saslprep` compares it with the same
+  steps over CPython's `stringprep` module. CPython's 3.2 database reorders
+  and composes characters that 3.2 had not assigned by their current
+  properties; the comparison stands in for those, so on that point the two
+  sides state one rule rather than finding it twice.
+
 ---
 
 ## 8. Case

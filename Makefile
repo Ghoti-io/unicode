@@ -906,6 +906,29 @@ check-ucd-tables: ucd-present
 	fi
 	@printf "\033[0;32mEvery committed table is what the generator emits.\033[0m\n"
 
+# SASLprep's tables, which come from the text of RFC 3454 rather than from the
+# UCD. Same discipline: fetched by hash, not committed; the tables are.
+RFC_DIR := third_party/rfc
+
+rfc-present:
+	@if [ ! -f $(RFC_DIR)/rfc3454.txt ]; then \
+		printf "\033[0;31m\n### RFC 3454 is not here ###\033[0m\n" >&2; \
+		printf "\nRun:\n\n    tools/rfc/fetch.sh\n\n" >&2; \
+		exit 1; \
+	fi
+
+gen-rfc-tables: ## Regenerate the committed tables of RFC 3454
+gen-rfc-tables: rfc-present
+	@python3 tools/rfc/gen_stringprep.py
+
+check-rfc-tables: ## Fail if the committed RFC 3454 tables differ from what the generator emits
+check-rfc-tables: rfc-present
+	@rm -rf $(BUILD_DIR)/rfc-check
+	@python3 tools/rfc/gen_stringprep.py --out $(BUILD_DIR)/rfc-check
+	@cmp $(BUILD_DIR)/rfc-check/src/saslprep/tables/saslprep_tables.c \
+		src/saslprep/tables/saslprep_tables.c
+	@printf "\033[0;32mThe RFC 3454 tables are what the generator emits.\033[0m\n"
+
 # The South-East Asian word lists. Same discipline as the UCD: the lists are
 # fetched by hash, not committed; the tries generated from them are.
 DICT_VERSION := 78.3
@@ -1151,6 +1174,20 @@ check-oracle-icu-utf16: $(UTF16_ASK)
 	$(call run-oracle,icu,tools/oracle/utf16_diff.py --ours $(UTF16_ASK) \
 		--cases $(UTF16_CASES) --seed $(UTF16_SEED))
 
+SASLPREP_ASK := $(APP_DIR)/guni_saslprep_ask$(EXE_EXTENSION)
+SASLPREP_SEED ?= 20261224
+
+$(SASLPREP_ASK): tools/oracle/guni_saslprep_ask.c $(APP_DIR)/$(STATIC_TARGET) \
+		$(FLAGS_STAMP) | $(APP_DIR)/$(TARGET)
+	@printf "\n### Compiling guni_saslprep_ask ###\n"
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(UNICODELIBRARY) $(CUTIL_LIBS)
+
+check-oracle-saslprep: ## Compare SASLprep with one built on CPython's stringprep
+check-oracle-saslprep: $(SASLPREP_ASK)
+	@$(ORACLE_ENV) python3 tools/oracle/saslprep_diff.py --ours $(SASLPREP_ASK) \
+		--seed $(SASLPREP_SEED)
+
 check-oracle-idna: ## Compare the host-name tables with python-idna's
 check-oracle-idna: ucd-present
 	$(call run-oracle,idna,python3 tools/oracle/idna_diff.py)
@@ -1158,11 +1195,11 @@ check-oracle-idna: ucd-present
 check-oracles: ## Run every differential
 check-oracles: check-oracle-unicodedata check-oracle-unicodedata-strict \
 	check-oracle-icu check-oracle-icu-sa check-oracle-icu-utf16 \
-	check-oracle-idna
+	check-oracle-idna check-oracle-saslprep
 
 .PHONY: check-oracle-unicodedata check-oracle-unicodedata-strict
 .PHONY: check-oracle-icu check-oracle-icu-exhaustive check-oracle-icu-sa
-.PHONY: check-oracle-icu-utf16 check-oracle-idna
+.PHONY: check-oracle-icu-utf16 check-oracle-idna check-oracle-saslprep
 .PHONY: check-oracles oracle-images oracle-clean
 
 ####################################################################
@@ -1189,6 +1226,8 @@ TIER0_FILES := include/ghoti.io/unicode/core.h include/ghoti.io/unicode/utf.h \
 	include/ghoti.io/unicode/collation.h src/collate/*.c src/collate/*.h \
 	include/ghoti.io/unicode/idna.h src/idna/*.c src/idna/tables/*.c \
 	src/idna/tables/*.h \
+	include/ghoti.io/unicode/saslprep.h src/saslprep/*.c \
+	src/saslprep/tables/*.c src/saslprep/tables/*.h \
 	src/core/*.c src/core/*.h src/utf/*.c src/utf/*.h src/char/*.c src/char/*.h \
 	src/char/tables/*.c src/char/tables/*.h \
 	src/norm/tables/*.c src/case/tables/*.c src/script/tables/*.c \
@@ -1679,8 +1718,9 @@ $(eval $(call fuzz-rule,fuzz_case,case))
 $(eval $(call fuzz-rule,fuzz_name,name))
 $(eval $(call fuzz-rule,fuzz_collate,collate))
 $(eval $(call fuzz-rule,fuzz_idna,idna))
+$(eval $(call fuzz-rule,fuzz_saslprep,saslprep))
 
-FUZZ_NAMES := utf norm bidi break case name collate idna
+FUZZ_NAMES := utf norm bidi break case name collate idna saslprep
 
 fuzz: ## Build and run every fuzzer for $(FUZZ_TIME) seconds each
 fuzz: $(addprefix fuzz-run-,$(FUZZ_NAMES))

@@ -45,6 +45,7 @@
 #define GUNI_Allocator GHOTIIO_UNICODE(GUNI_Allocator)
 #define GUNI_Limits GHOTIIO_UNICODE(GUNI_Limits)
 #define GUNI_Result GHOTIIO_UNICODE(GUNI_Result)
+#define GUNI_SaslprepFlags GHOTIIO_UNICODE(GUNI_SaslprepFlags)
 
 // Generated enumerations (enums.h). Renamed for the same reason as the
 // structs: a consumer that stores a GUNI_Script must not be able to read one
@@ -241,6 +242,13 @@
 #define guni_idna2008_is_hostname GHOTIIO_UNICODE(guni_idna2008_is_hostname)
 #define guni_idna_to_ascii GHOTIIO_UNICODE(guni_idna_to_ascii)
 #define guni_idna_to_unicode GHOTIIO_UNICODE(guni_idna_to_unicode)
+#define guni_saslprep GHOTIIO_UNICODE(guni_saslprep)
+#define guni_stringprep_lcat GHOTIIO_UNICODE(guni_stringprep_lcat)
+#define guni_stringprep_randalcat GHOTIIO_UNICODE(guni_stringprep_randalcat)
+#define guni_stringprep_prohibited GHOTIIO_UNICODE(guni_stringprep_prohibited)
+#define guni_stringprep_space GHOTIIO_UNICODE(guni_stringprep_space)
+#define guni_stringprep_nothing GHOTIIO_UNICODE(guni_stringprep_nothing)
+#define guni_stringprep_unassigned GHOTIIO_UNICODE(guni_stringprep_unassigned)
 #define guni_limits_default GHOTIIO_UNICODE(guni_limits_default)
 #define guni_result_string GHOTIIO_UNICODE(guni_result_string)
 #define guni_version_number GHOTIIO_UNICODE(guni_version_number)

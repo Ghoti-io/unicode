@@ -42,6 +42,9 @@ no network and no Python:
 tools/ucd/fetch.sh            # into third_party/ucd/<version>/, gitignored
 make gen-ucd-tables           # regenerate the tables and the sweep fixture
 make check-ucd-tables         # fail if a committed file is not what they emit
+tools/rfc/fetch.sh            # RFC 3454, into third_party/rfc/, gitignored
+make gen-rfc-tables           # SASLprep's tables, from its text
+make check-rfc-tables         # fail if the committed tables are not what that emits
 make install-conformance      # copy the conformance files in, to be committed
 ```
 
@@ -117,6 +120,7 @@ make check-oracle-unicodedata          # a released CPython, UCD 16.0: advisory
 make check-oracle-unicodedata-strict   # one on UCD 17.0: this one can fail
 make check-oracle-icu                  # ICU 78.3, UCD 17.0: segmentation
 make check-oracle-idna                 # python-idna 3.19: the host-name tables
+make check-oracle-saslprep             # CPython stringprep: SASLprep, every code point
 make check-oracles                     # all of them
 make oracle-images                     # build the images that are built here
 ```

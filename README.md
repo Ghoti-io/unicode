@@ -88,6 +88,7 @@ The headers live under `<ghoti.io/unicode/...>`.
 | Split text by script, or spot a mix of look-alike scripts | [`script.h`](include/ghoti.io/unicode/script.h) | `guni_script_items_utf8()`, `guni_script_run_utf8()` |
 | Turn `bücher.example` into the name the DNS has | [`idna.h`](include/ghoti.io/unicode/idna.h) | `guni_idna_to_ascii()` |
 | Check that a host name is valid | [`idna.h`](include/ghoti.io/unicode/idna.h) | `guni_idna2008_is_hostname()` |
+| Prepare a password or user name (SASLprep) | [`saslprep.h`](include/ghoti.io/unicode/saslprep.h) | `guni_saslprep()` |
 | Look up a character's name, or a character by name | [`name.h`](include/ghoti.io/unicode/name.h) | `guni_name()`, `guni_codepoint_by_name()` |
 
 Case, normalization and collation also take UTF-16. For long UTF-16 strings,
